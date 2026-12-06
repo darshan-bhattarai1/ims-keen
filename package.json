@@ -1,0 +1,10 @@
+{
+  "name": "nk-gupta-stores-ims",
+  "private": true,
+  "scripts": {
+    "dev": "node scripts/dev.js",
+    "seed": "npm --prefix ims-backend run seed",
+    "build": "npm --prefix ims-frontend run build",
+    "test": "npm --prefix ims-backend test"
+  }
+}

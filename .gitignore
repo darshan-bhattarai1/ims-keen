@@ -1,0 +1,16 @@
+node_modules/
+**/node_modules/
+dist/
+**/dist/
+coverage/
+.env
+**/.env
+.DS_Store
+uploads/
+**/uploads/
+.data/
+**/.data/
+ims-backend/uploads/
+ims-backend/.data/
+ims-frontend/uploads/
+ims-frontend/.data/
