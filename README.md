@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 # NK Gupta Stores
 
 NK Gupta Stores is a B2C kitchenware store based in Pokhara. Guests can browse and see prices, customers can order for their homes, and administrators can manage products, variant inventory, orders, campaigns, payments, deliveries, customer support, and reports.
@@ -123,3 +124,6 @@ Currency rates are manual and must be maintained by an administrator; they are n
 - Currency rates are manually maintained and conversions are display-only.
 - JWTs are stored in browser `localStorage`.
 - Uploaded images are stored on the local filesystem; use durable object storage for a multi-instance deployment.
+=======
+# ims
+>>>>>>> keen/SECONDIDEA
