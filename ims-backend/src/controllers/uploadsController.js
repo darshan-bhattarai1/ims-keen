@@ -11,16 +11,26 @@ const imageTypes = [
 
 exports.uploadImage = asyncHandler(async (req, res) => {
   if (!req.file) return res.status(400).json({ message: 'Select an image to upload' });
-  const bytes = await fs.readFile(req.file.path);
-  const verifiedType = imageTypes.find((type) => type.matches(bytes) && type.mime === req.file.mimetype);
-  if (!verifiedType) {
-    await fs.unlink(req.file.path);
-    return res.status(400).json({ message: 'Image content does not match an allowed image type' });
+  const handle = await fs.open(req.file.path, 'r');
+  const bytes = Buffer.alloc(16);
+  try {
+    const { bytesRead } = await handle.read(bytes, 0, 16, 0);
+    const header = bytes.subarray(0, bytesRead);
+    const verifiedType = imageTypes.find((type) => type.matches(header) && type.mime === req.file.mimetype);
+    if (!verifiedType) {
+      await handle.close();
+      await fs.unlink(req.file.path);
+      return res.status(400).json({ message: 'Image content does not match an allowed image type' });
+    }
+    await handle.close();
+    const filename = `${path.parse(req.file.filename).name}${verifiedType.extension}`;
+    const destination = path.join(path.dirname(req.file.path), filename);
+    await fs.rename(req.file.path, destination);
+    res.status(201).json({
+      data: { url: `/uploads/${filename}`, filename, size: req.file.size },
+    });
+  } catch (error) {
+    await handle.close().catch(() => {});
+    throw error;
   }
-  const filename = `${path.parse(req.file.filename).name}${verifiedType.extension}`;
-  const destination = path.join(path.dirname(req.file.path), filename);
-  await fs.rename(req.file.path, destination);
-  res.status(201).json({
-    data: { url: `/uploads/${filename}`, filename, size: req.file.size },
-  });
 });

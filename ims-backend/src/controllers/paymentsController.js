@@ -1,19 +1,13 @@
-const { Order, Payment, asyncHandler, sendPage, validId, updatePaymentStatus } = require('./shared');
+const { Order, Payment, asyncHandler, sendPage, validId, netPaid, updatePaymentStatus } = require('./shared');
 
 const paidStatuses = ['paid', 'completed'];
 
 async function syncOrderPaymentStatus(orderId) {
-  await Order.updateOne({ _id: orderId }, [{
-    $set: {
-      paymentStatus: {
-        $cond: [
-          { $gte: ['$paidAmount', '$total'] },
-          'paid',
-          { $cond: [{ $gt: ['$paidAmount', 0] }, 'partial', 'unpaid'] },
-        ],
-      },
-    },
-  }]);
+  const order = await Order.findById(orderId);
+  if (!order) return;
+  const payments = await Payment.find({ order: orderId });
+  updatePaymentStatus(order, payments);
+  await order.save();
 }
 
 exports.listPayments = asyncHandler(async (req, res) => {
@@ -31,12 +25,16 @@ exports.createPayment = asyncHandler(async (req, res) => {
   const order = await Order.findById(orderId);
   if (!order) return res.status(404).json({ message: 'Order not found' });
   if (order.status === 'cancelled') return res.status(409).json({ message: 'Payments cannot be recorded for a cancelled order' });
+  if (order.paymentStatus === 'refunded') return res.status(409).json({ message: 'A refunded order cannot accept another payment' });
   if (!['cash', 'card', 'bank_transfer', 'esewa', 'khalti', 'other'].includes(method)) return res.status(400).json({ message: 'Invalid payment method' });
   const value = Number(amount);
   if (!Number.isFinite(value) || value <= 0) return res.status(400).json({ message: 'Payment amount must be greater than zero' });
 
-  const existing = await Payment.find({ order: order.id, status: { $in: paidStatuses } });
-  const recordedPaid = existing.reduce((sum, payment) => sum + payment.amount, 0);
+  const existing = await Payment.find({ order: order.id });
+  if (existing.some((payment) => payment.kind === 'refund' || payment.status === 'refunded')) {
+    return res.status(409).json({ message: 'An order with a refund cannot accept additional payments' });
+  }
+  const recordedPaid = netPaid(existing);
   await Order.updateOne(
     { _id: order.id, $or: [{ paidAmount: { $exists: false } }, { paidAmount: { $lt: recordedPaid } }] },
     { $set: { paidAmount: recordedPaid } },
@@ -84,8 +82,12 @@ exports.confirmPayment = asyncHandler(async (req, res) => {
   }
   if (!mockPaymentsAllowed()) return res.status(403).json({ message: 'Mock online payments are disabled' });
 
-  const existing = await Payment.find({ order: order.id, status: { $in: paidStatuses } });
-  const recordedPaid = existing.reduce((sum, payment) => sum + payment.amount, 0);
+  if (order.paymentStatus === 'refunded') return res.status(409).json({ message: 'A refunded order cannot accept another payment' });
+  const existing = await Payment.find({ order: order.id });
+  if (existing.some((payment) => payment.kind === 'refund' || payment.status === 'refunded')) {
+    return res.status(409).json({ message: 'An order with a refund cannot accept additional payments' });
+  }
+  const recordedPaid = netPaid(existing);
   await Order.updateOne(
     { _id: order.id, paidAmount: { $exists: false } },
     { $set: { paidAmount: recordedPaid } },
@@ -127,7 +129,7 @@ exports.confirmPayment = asyncHandler(async (req, res) => {
     const latest = await Order.findById(order.id);
     if (latest?.status === 'cancelled') return res.status(409).json({ message: 'Payments cannot be confirmed for a cancelled order' });
     if (latest?.paymentStatus === 'paid') {
-      const payment = await Payment.findOne({ order: order.id, status: { $in: paidStatuses } });
+      const payment = await Payment.findOne({ order: order.id, kind: { $ne: 'refund' }, status: { $in: paidStatuses } });
       return res.json({ data: { order: latest, payment } });
     }
     return res.status(409).json({ message: 'Payment status changed concurrently; reload and retry' });
@@ -156,6 +158,7 @@ exports.confirmPayment = asyncHandler(async (req, res) => {
 exports.updatePayment = asyncHandler(async (req, res) => {
   const payment = await Payment.findById(req.params.id);
   if (!payment) return res.status(404).json({ message: 'Payment not found' });
+  if (payment.kind === 'refund') return res.status(409).json({ message: 'Refund records cannot be modified' });
   if (!['pending', 'completed', 'paid', 'failed', 'refunded'].includes(req.body.status)) return res.status(400).json({ message: 'Invalid payment status' });
   if (paidStatuses.includes(req.body.status) && !paidStatuses.includes(payment.status)) {
     return res.status(409).json({ message: 'Use the payment creation or confirmation endpoint to record a payment' });
@@ -165,14 +168,12 @@ exports.updatePayment = asyncHandler(async (req, res) => {
   await payment.save();
   const order = await Order.findById(payment.order);
   const payments = await Payment.find({ order: payment.order });
-  order.paidAmount = payments
-    .filter((record) => paidStatuses.includes(record.status))
-    .reduce((sum, record) => sum + record.amount, 0);
   updatePaymentStatus(order, payments);
   await order.save();
   res.json({ data: payment, orderPaymentStatus: order.paymentStatus });
 });
 
 function mockPaymentsAllowed() {
-  return process.env.NODE_ENV !== 'production' && process.env.ALLOW_MOCK_PAYMENTS !== 'false';
+  return ['development', 'test'].includes(process.env.NODE_ENV)
+    && process.env.ALLOW_MOCK_PAYMENTS === 'true';
 }

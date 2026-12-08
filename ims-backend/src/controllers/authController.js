@@ -1,52 +1,318 @@
 const jwt = require('jsonwebtoken');
 const bcrypt = require('bcryptjs');
+const { randomBytes } = require('node:crypto');
 const User = require('../models/User');
 const asyncHandler = require('../utils/asyncHandler');
+const {
+  verifyGoogleIdToken,
+  InvalidGoogleCredentialError,
+  GoogleKeysUnavailableError,
+} = require('../services/googleAuthService');
+const {
+  verifyFirebasePhoneIdToken,
+  verifyFirebaseEmailIdToken,
+  verifyFirebaseEmailPassword,
+  InvalidFirebaseTokenError,
+  InvalidFirebaseCredentialsError,
+  FirebasePasswordVerificationUnavailableError,
+  FirebaseCertificatesUnavailableError,
+} = require('../services/firebasePhoneAuthService');
 
 const DUMMY_PASSWORD_HASH = '$2a$12$dQQQVtoomBPXa6DKWQzIeuekSGDVyve74RE8EjxISkNmyjrDr4QKa';
+const normalizePhone = (phone) => String(phone || '').replace(/\D/g, '');
 
 function tokenFor(user) {
   if (!process.env.JWT_SECRET) throw new Error('JWT_SECRET is required');
-  return jwt.sign({ sub: user.id, role: user.role }, process.env.JWT_SECRET, {
+  return jwt.sign({ sub: user.id, role: user.role, tv: user.tokenVersion || 0 }, process.env.JWT_SECRET, {
     expiresIn: process.env.JWT_EXPIRES_IN || '7d',
     algorithm: 'HS256',
   });
 }
 
 exports.register = asyncHandler(async (req, res) => {
-  const { name, email, password, phone, address, companyName } = req.body;
+  const { name, email, password, phone } = req.body;
   if (!name || !email || !password) return res.status(400).json({ message: 'Name, email and password are required' });
   if (String(password).length < 8) return res.status(400).json({ message: 'Password must be at least 8 characters' });
-  const role = req.body.role === 'supplier' ? 'supplier' : 'customer';
-  if (role === 'supplier' && !companyName) return res.status(400).json({ message: 'Business name is required for suppliers' });
-  const user = await User.create({ name, email, password, phone, address, companyName, role });
+  const user = await User.create({ name, email, password, phone, role: 'customer' });
   res.status(201).json({ data: user, token: tokenFor(user) });
 });
 
-exports.login = asyncHandler(async (req, res) => {
-  const { email, password, role } = req.body;
+async function authenticate(req, res, role) {
+  const { email, password } = req.body;
   if (!email || !password) return res.status(400).json({ message: 'Email and password are required' });
   const user = await User.findOne({ email: String(email).toLowerCase().trim() }).select('+password');
   const passwordMatches = user ? await user.comparePassword(password) : await bcrypt.compare(password, DUMMY_PASSWORD_HASH);
-  if (!user || !user.isActive || !passwordMatches || (role && user.role !== role)) {
+  if (!user || !user.isActive || !passwordMatches || user.role !== role) {
     return res.status(401).json({ message: 'Invalid email or password' });
   }
   res.json({ data: user, token: tokenFor(user) });
+}
+
+exports.login = asyncHandler(async (req, res) => authenticate(req, res, 'customer'));
+exports.adminLogin = asyncHandler(async (req, res) => authenticate(req, res, 'admin'));
+
+exports.adminPhoneLogin = asyncHandler(async (req, res) => {
+  const projectId = process.env.FIREBASE_PROJECT_ID;
+  if (!projectId) return res.status(503).json({ message: 'Phone sign-in is not configured' });
+
+  let identity;
+  try {
+    identity = await verifyFirebasePhoneIdToken(req.body.firebaseIdToken, projectId);
+  } catch (error) {
+    if (error instanceof InvalidFirebaseTokenError) {
+      return res.status(401).json({ message: 'Invalid phone number or verification code' });
+    }
+    if (error instanceof FirebaseCertificatesUnavailableError) {
+      return res.status(503).json({ message: 'Phone sign-in is temporarily unavailable' });
+    }
+    throw error;
+  }
+
+  const phone = normalizePhone(identity.phoneNumber);
+  const admins = await User.find({ role: 'admin', isActive: true, phone: { $nin: ['', null] } });
+  const matches = admins.filter((admin) => normalizePhone(admin.phone) === phone);
+  if (matches.length !== 1) {
+    return res.status(401).json({ message: 'Invalid phone number or verification code' });
+  }
+  res.json({ data: matches[0], token: tokenFor(matches[0]) });
+});
+
+exports.checkPasswordResetAccount = asyncHandler(async (_req, res) => {
+  // Always return a uniform response to prevent role/email enumeration.
+  res.json({
+    data: {
+      accepted: true,
+      message: 'If an active account exists for that email, a password reset link will be sent shortly.',
+    },
+  });
+});
+
+exports.firebaseLogin = asyncHandler(async (req, res) => {
+  const projectId = process.env.FIREBASE_PROJECT_ID;
+  const apiKey = process.env.FIREBASE_WEB_API_KEY;
+  if (!projectId || !apiKey) return res.status(503).json({ message: 'Firebase sign-in is not configured' });
+
+  let identity;
+  try {
+    identity = await verifyFirebaseEmailIdToken(req.body.firebaseIdToken, projectId, { maxAuthAgeSeconds: 300 });
+  } catch (error) {
+    if (error instanceof InvalidFirebaseTokenError) {
+      return res.status(401).json({ message: 'Invalid email or password' });
+    }
+    if (error instanceof FirebaseCertificatesUnavailableError) {
+      return res.status(503).json({ message: 'Firebase sign-in is temporarily unavailable' });
+    }
+    throw error;
+  }
+
+  try {
+    await verifyFirebaseEmailPassword(identity.email, req.body.password, identity.uid, apiKey);
+  } catch (error) {
+    if (error instanceof InvalidFirebaseCredentialsError) {
+      return res.status(401).json({ message: 'Invalid email or password' });
+    }
+    if (error instanceof FirebasePasswordVerificationUnavailableError) {
+      return res.status(503).json({ message: 'Firebase sign-in is temporarily unavailable' });
+    }
+    throw error;
+  }
+
+  let user = await User.findOne({ firebaseUid: identity.uid }).select('+password +firebaseUid');
+  if (!user) user = await User.findOne({ email: identity.email }).select('+password +firebaseUid');
+  const expectedRole = req.body.role || 'customer';
+  if (!user || !user.isActive || user.role !== expectedRole || user.email !== identity.email
+    || (user.firebaseUid && user.firebaseUid !== identity.uid)) {
+    return res.status(401).json({ message: 'Invalid email or password' });
+  }
+  const isNewFirebaseLink = !user.firebaseUid;
+  if (isNewFirebaseLink) user.firebaseUid = identity.uid;
+  const passwordMatches = await user.comparePassword(req.body.password);
+  if (!passwordMatches) user.password = req.body.password;
+  else if (isNewFirebaseLink) {
+    user.tokenVersion = (user.tokenVersion || 0) + 1;
+  }
+  user.emailVerified = true;
+  user.emailVerifiedAt ||= new Date();
+  try {
+    await user.save();
+  } catch (error) {
+    if (error.code === 11000) return res.status(401).json({ message: 'Invalid email or password' });
+    throw error;
+  }
+  res.json({ data: user, token: tokenFor(user) });
+});
+
+async function linkAndSaveGoogleUser(user, googleSub) {
+  if (!user.googleId) {
+    if (!user.emailVerified) {
+      // Rotate password and tokenVersion so any pre-hijacking registrant loses access.
+      user.password = randomBytes(32).toString('base64url');
+    }
+    user.googleId = googleSub;
+  }
+  user.emailVerified = true;
+  user.emailVerifiedAt ||= new Date();
+  await user.save();
+  return user;
+}
+
+exports.googleLogin = asyncHandler(async (req, res) => {
+  const clientId = process.env.GOOGLE_CLIENT_ID;
+  if (!clientId) return res.status(503).json({ message: 'Google sign-in is not configured' });
+
+  let identity;
+  try {
+    identity = await verifyGoogleIdToken(req.body.credential, clientId);
+  } catch (error) {
+    if (error instanceof InvalidGoogleCredentialError) {
+      return res.status(401).json({ message: 'Google sign-in failed. Please try again.' });
+    }
+    if (error instanceof GoogleKeysUnavailableError) {
+      return res.status(503).json({ message: 'Google sign-in is temporarily unavailable' });
+    }
+    throw error;
+  }
+
+  let user = await User.findOne({ googleId: identity.sub }).select('+googleId');
+  if (!user) user = await User.findOne({ email: identity.email }).select('+googleId');
+  if (user) {
+    if (!user.isActive || user.role !== 'customer') {
+      return res.status(403).json({ message: 'This account cannot sign in using Google' });
+    }
+    if (user.googleId && user.googleId !== identity.sub) {
+      return res.status(409).json({ message: 'This email is already linked to another Google account' });
+    }
+    await linkAndSaveGoogleUser(user, identity.sub);
+  } else {
+    try {
+      user = await User.create({
+        name: identity.name,
+        email: identity.email,
+        googleId: identity.sub,
+        emailVerified: true,
+        emailVerifiedAt: new Date(),
+        password: randomBytes(32).toString('base64url'),
+      });
+    } catch (error) {
+      if (error.code !== 11000) throw error;
+      user = await User.findOne({ $or: [{ googleId: identity.sub }, { email: identity.email }] }).select('+googleId');
+      if (!user) throw error;
+      if (!user.isActive || user.role !== 'customer') {
+        return res.status(403).json({ message: 'This account cannot sign in using Google' });
+      }
+      if (user.googleId && user.googleId !== identity.sub) {
+        return res.status(409).json({ message: 'This email is already linked to another Google account' });
+      }
+      await linkAndSaveGoogleUser(user, identity.sub);
+    }
+  }
+
+  res.json({ data: user, token: tokenFor(user) });
+});
+
+exports.verifyPhone = asyncHandler(async (req, res) => {
+  const projectId = process.env.FIREBASE_PROJECT_ID;
+  if (!projectId) return res.status(503).json({ message: 'Phone verification is not configured' });
+
+  let identity;
+  try {
+    identity = await verifyFirebasePhoneIdToken(req.body.firebaseIdToken, projectId);
+  } catch (error) {
+    if (error instanceof InvalidFirebaseTokenError) {
+      return res.status(400).json({ message: 'Phone verification failed. Please request a new code.' });
+    }
+    if (error instanceof FirebaseCertificatesUnavailableError) {
+      return res.status(503).json({ message: 'Phone verification is temporarily unavailable' });
+    }
+    throw error;
+  }
+
+  const normalized = normalizePhone(identity.phoneNumber);
+  const existingPhoneUsers = await User.find({
+    _id: { $ne: req.user.id },
+    phoneVerified: true,
+    phone: { $nin: ['', null] },
+  }).select('_id phone');
+  if (existingPhoneUsers.some((candidate) => normalizePhone(candidate.phone) === normalized)) {
+    return res.status(409).json({ message: 'This phone number is already verified on another account' });
+  }
+
+  req.user.phone = identity.phoneNumber;
+  req.user.phoneVerified = true;
+  req.user.phoneVerifiedAt = new Date();
+  await req.user.save();
+  res.json({ data: req.user });
+});
+
+exports.verifyEmail = asyncHandler(async (req, res) => {
+  const projectId = process.env.FIREBASE_PROJECT_ID;
+  if (!projectId) return res.status(503).json({ message: 'Email verification is not configured' });
+
+  let identity;
+  try {
+    identity = await verifyFirebaseEmailIdToken(req.body.firebaseIdToken, projectId);
+  } catch (error) {
+    if (error instanceof InvalidFirebaseTokenError) {
+      return res.status(400).json({ message: 'Email verification failed. Refresh the verification status and try again.' });
+    }
+    if (error instanceof FirebaseCertificatesUnavailableError) {
+      return res.status(503).json({ message: 'Email verification is temporarily unavailable' });
+    }
+    throw error;
+  }
+
+  if (identity.email !== req.user.email) {
+    return res.status(400).json({ message: 'The verified Firebase email does not match this account' });
+  }
+  if (req.user.firebaseUid && req.user.firebaseUid !== identity.uid) {
+    return res.status(409).json({ message: 'This account is linked to a different Firebase identity' });
+  }
+  if (!req.user.firebaseUid) {
+    const linkedUser = await User.findOne({ firebaseUid: identity.uid, _id: { $ne: req.user.id } }).select('_id');
+    if (linkedUser) return res.status(409).json({ message: 'This Firebase identity is already linked to another account' });
+    req.user.firebaseUid = identity.uid;
+    req.user.tokenVersion = (req.user.tokenVersion || 0) + 1;
+  }
+
+  req.user.emailVerified = true;
+  req.user.emailVerifiedAt = new Date();
+  try {
+    await req.user.save();
+  } catch (error) {
+    if (error.code === 11000) return res.status(409).json({ message: 'This Firebase identity is already linked to another account' });
+    throw error;
+  }
+  res.json({ data: req.user, token: tokenFor(req.user) });
 });
 
 exports.me = asyncHandler(async (req, res) => res.json({ data: req.user }));
 
 exports.updateMe = asyncHandler(async (req, res) => {
-  const allowed = ['name', 'phone', 'address', 'companyName'];
+  if (req.body.phone !== undefined && req.body.phone !== req.user.phone) {
+    return res.status(400).json({ message: 'Phone number changes must be verified by SMS' });
+  }
+  const allowed = ['name', 'phone', 'address'];
   for (const key of allowed) if (req.body[key] !== undefined) req.user[key] = req.body[key];
   const changingCredentials = req.body.email !== undefined || req.body.password !== undefined;
+  if (req.user.firebaseUid && req.body.password !== undefined) {
+    return res.status(400).json({ message: 'Change this account password through Firebase password recovery' });
+  }
   if (changingCredentials) {
     const userWithPassword = await User.findById(req.user.id).select('+password');
     if (!userWithPassword || !(await userWithPassword.comparePassword(req.body.currentPassword))) {
       return res.status(401).json({ message: 'Current password is incorrect' });
     }
   }
-  if (req.body.email !== undefined) req.user.email = String(req.body.email).toLowerCase().trim();
+  if (req.body.email !== undefined) {
+    const nextEmail = String(req.body.email).toLowerCase().trim();
+    if (nextEmail !== req.user.email) {
+      req.user.email = nextEmail;
+      req.user.emailVerified = false;
+      req.user.emailVerifiedAt = null;
+      req.user.googleId = undefined;
+      req.user.firebaseUid = undefined;
+    }
+  }
   if (req.body.password) {
     if (String(req.body.password).length < 8) return res.status(400).json({ message: 'Password must be at least 8 characters' });
     req.user.password = req.body.password;

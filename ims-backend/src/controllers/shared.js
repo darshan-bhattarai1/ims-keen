@@ -18,11 +18,21 @@ function validId(id) {
   return mongoose.isValidObjectId(id);
 }
 
-function updatePaymentStatus(order, payments) {
+function netPaid(payments) {
   const paid = payments
-    .filter((payment) => ['completed', 'paid'].includes(payment.status))
+    .filter((payment) => payment.kind !== 'refund' && ['completed', 'paid'].includes(payment.status))
     .reduce((sum, payment) => sum + payment.amount, 0);
-  order.paymentStatus = paid >= order.total ? 'paid' : paid > 0 ? 'partial' : 'unpaid';
+  const refunded = payments
+    .filter((payment) => payment.kind === 'refund')
+    .reduce((sum, payment) => sum + payment.amount, 0);
+  return Math.max(0, Math.round((paid - refunded) * 100) / 100);
+}
+
+function updatePaymentStatus(order, payments) {
+  const hasRefund = payments.some((payment) => payment.kind === 'refund' || payment.status === 'refunded');
+  order.paidAmount = netPaid(payments);
+  order.paymentStatus = hasRefund && order.paidAmount === 0 ? 'refunded'
+    : order.paidAmount >= order.total ? 'paid' : order.paidAmount > 0 ? 'partial' : 'unpaid';
 }
 
 module.exports = {
@@ -43,5 +53,6 @@ module.exports = {
   omitPassword,
   adminRoles,
   validId,
+  netPaid,
   updatePaymentStatus,
 };

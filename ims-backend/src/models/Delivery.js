@@ -10,7 +10,7 @@ const deliverySchema = new mongoose.Schema({
   status: { type: String, enum: ['pending', 'packed', 'in_transit', 'delivered', 'failed', 'returned'], default: 'pending', index: true },
   estimatedDelivery: { type: Date, default: null },
   deliveredAt: { type: Date, default: null },
-  notes: { type: String, trim: true, maxlength: 500, default: '' },
+  notes: { type: String, trim: true, maxlength: 1000, default: '' },
 }, { timestamps: true });
 
 module.exports = mongoose.model('Delivery', deliverySchema);

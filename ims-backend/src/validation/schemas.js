@@ -8,31 +8,68 @@ const positiveInt = z.coerce.number().int().min(1);
 const nonNegative = z.coerce.number().min(0);
 const optionalText = (max = 500) => text(max).optional();
 const imageUrl = optionalText(1000).refine(
-  (value) => value === undefined || value === '' || value.startsWith('/uploads/') || value.startsWith('https://'),
-  'Image URL must use /uploads/ or https://',
+  (value) => value === undefined || value === '' || value.startsWith('/uploads/') || value.startsWith('/demo-images/') || value.startsWith('https://'),
+  'Image URL must use /uploads/, /demo-images/, or https://',
 );
+const productSpec = z.object({ key: text(80).min(1), value: text(240).min(1) }).strict();
+const structuredSpecs = z.object({
+  material: text(120).optional(),
+  capacityLitres: nonNegative.optional(),
+  dimensionsCm: text(120).optional(),
+  weightKg: nonNegative.optional(),
+  thickness: text(80).optional(),
+  compatibility: z.object({ gas: z.boolean().optional(), induction: z.boolean().optional() }).strict().optional(),
+  packContents: z.array(text(120).min(1)).max(30).optional(),
+  originCountry: text(80).optional(),
+}).strict();
+const variantAttributes = z.object({
+  size: text(80).optional(),
+  capacity: text(80).optional(),
+  colour: text(80).optional(),
+  finish: text(80).optional(),
+  burners: positiveInt.optional(),
+}).strict();
+const variant = z.object({
+  _id: objectId.optional(),
+  sku: text(64).min(1),
+  label: text(120).min(1),
+  attributes: variantAttributes.optional(),
+  price: nonNegative,
+  costPrice: nonNegative,
+  stock: nonNegative.int().optional(),
+  lowStockLevel: nonNegative.int().optional(),
+  barcode: text(100).optional(),
+  image: imageUrl,
+  isActive: z.boolean().optional(),
+}).strict();
+const productSpecs = z.union([structuredSpecs, z.array(productSpec).max(40)]);
 
 const authRegister = z.object({
   name: text(120).min(2),
   email,
   password,
-  phone: optionalText(30),
-  address: optionalText(),
-  companyName: optionalText(160),
-  role: z.enum(['customer', 'supplier']).optional(),
-}).superRefine((value, context) => {
-  if (value.role === 'supplier' && !value.companyName) {
-    context.addIssue({ code: z.ZodIssueCode.custom, path: ['companyName'], message: 'Business name is required for suppliers' });
-  }
-});
+  phone: text(30).min(7).optional(),
+}).strict();
 
-const authLogin = z.object({ email, password: z.string().min(1).max(128), role: z.enum(['admin', 'customer', 'supplier']).optional() });
+const authLogin = z.object({ email, password: z.string().min(1).max(128) }).strict();
+const authGoogle = z.object({ credential: z.string().min(1).max(8192) }).strict();
+const authPasswordResetCheck = z.object({
+  email,
+  role: z.enum(['customer', 'admin']),
+}).strict();
+const authPhoneVerify = z.object({ firebaseIdToken: z.string().min(1).max(8192) }).strict();
+const authAdminPhoneLogin = z.object({ firebaseIdToken: z.string().min(1).max(8192) }).strict();
+const authEmailVerify = z.object({ firebaseIdToken: z.string().min(1).max(8192) }).strict();
+const authFirebaseLogin = z.object({
+  firebaseIdToken: z.string().min(1).max(8192),
+  password,
+  role: z.enum(['customer', 'admin']).optional(),
+}).strict();
 const profileUpdate = z.object({
   name: text(120).min(2).optional(),
   email: email.optional(),
   phone: optionalText(30),
   address: optionalText(),
-  companyName: optionalText(160),
   password: password.optional(),
   currentPassword: z.string().min(1).max(128).optional(),
 }).superRefine((value, context) => {
@@ -55,31 +92,53 @@ const productFields = {
   sku: text(64).min(1),
   description: optionalText(2000),
   category: objectId,
-  supplier: objectId.nullable().optional(),
   brand: z.enum(['NK Gold', 'Action Flame']),
-  unit: text(30).optional(),
-  costPrice: nonNegative,
-  sellingPrice: nonNegative,
+  unit: z.enum(['pcs', 'set', 'kg', 'dozen']).optional(),
+  shortDescription: optionalText(300),
+  highlights: z.array(text(160).min(1)).max(20).optional(),
+  specs: productSpecs.optional(),
+  warrantyMonths: nonNegative.int().optional(),
+  careInstructions: optionalText(1000),
+  returnPolicyNote: optionalText(500),
+  deliveryNote: optionalText(500),
+  vatIncluded: z.boolean().optional(),
+  status: z.enum(['active', 'draft']).optional(),
+  costPrice: nonNegative.optional(),
+  sellingPrice: nonNegative.optional(),
   stock: nonNegative.int().optional(),
   minStock: nonNegative.int().optional(),
-  minOrderQuantity: positiveInt.optional(),
   availabilityStatus: z.enum(['in-stock', 'pre-order']).optional(),
   imageUrl,
+  images: z.array(imageUrl).max(5).optional(),
+  variants: z.array(variant).max(30).optional().refine((variants) => {
+    if (!variants) return true;
+    const skus = variants.map((item) => item.sku.trim().toUpperCase());
+    return new Set(skus).size === skus.length;
+  }, 'Variant SKUs must be unique'),
+  tags: z.array(text(40).min(1)).max(20).optional(),
+  isFeatured: z.boolean().optional(),
+  isNewArrival: z.boolean().optional(),
+  featured: z.boolean().optional(),
+  isNew: z.boolean().optional(),
+  originCountry: text(80).optional(),
   isActive: z.boolean().optional(),
 };
-const productCreate = z.object(productFields).required({ name: true, sku: true, category: true, brand: true, costPrice: true, sellingPrice: true });
-const productUpdate = z.object(productFields).partial();
+const productCreate = z.object(productFields).strict().required({ name: true, sku: true, category: true, brand: true }).superRefine((value, context) => {
+  if (!value.variants?.length && (value.costPrice === undefined || value.sellingPrice === undefined)) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['variants'], message: 'A product without variants requires cost and selling prices' });
+  }
+});
+const productUpdate = z.object(productFields).strict().partial();
 
-const personCreate = z.object({
+const personFields = {
   name: text(120).min(2),
   email,
   password,
   phone: optionalText(30),
   address: optionalText(),
-  companyName: optionalText(160),
-});
-const supplierCreate = personCreate.extend({ companyName: text(160).min(1) });
-const personUpdate = personCreate.partial().extend({
+};
+const personCreate = z.object(personFields).strict();
+const personUpdate = z.object(personFields).partial().extend({
   isActive: z.boolean().optional(),
   active: z.boolean().optional(),
 });
@@ -87,6 +146,7 @@ const personUpdate = personCreate.partial().extend({
 const stockUpdate = z.object({
   productId: objectId.optional(),
   product: objectId.optional(),
+  variantId: objectId.optional(),
   type: z.enum(['add', 'remove', 'set', 'purchase', 'sale', 'adjustment', 'return']),
   quantity: nonNegative.int().optional(),
   delta: z.coerce.number().int().optional(),
@@ -94,19 +154,22 @@ const stockUpdate = z.object({
   notes: optionalText(500),
   note: optionalText(500),
   reference: optionalText(100),
+  unitCost: nonNegative.optional(),
 }).superRefine((value, context) => {
   if (!value.productId && !value.product) context.addIssue({ code: z.ZodIssueCode.custom, path: ['productId'], message: 'A product is required' });
   if (['set', 'add', 'remove', 'purchase', 'sale', 'return'].includes(value.type) && value.quantity === undefined) {
     context.addIssue({ code: z.ZodIssueCode.custom, path: ['quantity'], message: 'Quantity is required' });
   }
   if (value.type === 'adjustment' && value.delta === undefined) context.addIssue({ code: z.ZodIssueCode.custom, path: ['delta'], message: 'Adjustment delta is required' });
+  if (value.unitCost !== undefined && value.type !== 'purchase') context.addIssue({ code: z.ZodIssueCode.custom, path: ['unitCost'], message: 'Unit cost is only valid for purchases' });
 });
 
 const orderItem = z.object({
   product: objectId.optional(),
   productId: objectId.optional(),
-  quantity: positiveInt.max(1000),
-}).refine((value) => value.product || value.productId, 'A product is required');
+  variantId: objectId.optional(),
+  quantity: positiveInt.max(50),
+}).strict().refine((value) => value.product || value.productId, 'A product is required');
 const orderCreate = z.object({
   customer: objectId.optional(),
   customerId: objectId.optional(),
@@ -117,18 +180,18 @@ const orderCreate = z.object({
   discount: nonNegative.optional(),
   tax: nonNegative.optional(),
   notes: optionalText(1000),
-});
+}).strict();
 const orderStatus = z.object({ status: z.enum(['processing', 'shipped', 'delivered', 'cancelled']) });
 
 const paymentCreate = z.object({
   order: objectId,
   amount: positiveInt.or(z.coerce.number().positive()),
   method: z.enum(['cash', 'card', 'bank_transfer', 'esewa', 'khalti', 'other']),
-  transactionId: optionalText(200),
+  transactionId: optionalText(120),
 });
 const paymentConfirm = z.object({
   method: z.literal('online').optional(),
-  transactionId: optionalText(200),
+  transactionId: optionalText(120),
   simulateFailure: z.boolean().optional(),
   status: z.enum(['pending', 'failed', 'paid']).optional(),
 });
@@ -180,26 +243,85 @@ const settingsUpdate = z.object({
     newOrders: z.boolean().optional(),
     payments: z.boolean().optional(),
   }).partial().optional(),
+  currencyRates: z.object({
+    INR: z.coerce.number().positive().max(1000),
+    USD: z.coerce.number().positive().max(1000),
+  }).optional(),
+  advertisedProducts: z.array(objectId).optional(),
+  advertisedProduct: objectId.nullable().optional(),
 });
-const purchaseOrderCreate = z.object({
-  supplier: objectId,
-  product: objectId,
-  quantity: positiveInt,
-  unitCost: nonNegative.optional(),
-  notes: optionalText(1000),
-});
-const purchaseOrderStatus = z.object({ status: z.enum(['accepted', 'delivered', 'cancelled']) });
 
+const currencyPreference = z.object({ currencyPreference: z.enum(['NPR', 'INR', 'USD']) }).strict();
+const wishlistProduct = z.object({ productId: objectId }).strict();
+const addressCreate = z.object({
+  label: text(60).optional(),
+  contactName: optionalText(120),
+  phone: optionalText(30),
+  street: text(300).min(1),
+  city: text(100).optional(),
+  province: optionalText(100),
+  country: text(100).optional(),
+  isDefault: z.boolean().optional(),
+}).strict();
+const addressUpdate = addressCreate.partial().refine((value) => Object.keys(value).length > 0, 'At least one address field is required');
+const messageCreate = z.object({ body: text(2000).min(1) }).strict();
+const returnCreate = z.object({
+  order: objectId,
+  product: objectId,
+  variantId: objectId.optional(),
+  quantity: positiveInt.max(50),
+  reason: text(1000).min(1),
+}).strict();
+const returnUpdate = z.object({
+  status: z.enum(['approved', 'rejected', 'refunded']),
+  adminNote: optionalText(1000),
+}).strict();
+const productRequestCreate = z.object({
+  name: text(160).min(1),
+  description: optionalText(1000),
+  quantity: positiveInt.max(10000),
+  targetPrice: nonNegative.optional(),
+}).strict();
+const productRequestUpdate = z.object({
+  status: z.enum(['reviewing', 'fulfilled', 'rejected']),
+  adminNote: optionalText(1000),
+}).strict();
+const campaignFields = {
+  title: text(140).min(1),
+  bannerImage: imageUrl,
+  startsAt: z.coerce.date(),
+  endsAt: z.coerce.date(),
+  percentDiscount: z.coerce.number().min(0).max(100).nullable().optional(),
+  products: z.array(objectId).min(1).max(200),
+  isActive: z.boolean().optional(),
+};
+const campaignCreate = z.object(campaignFields).strict().superRefine((value, context) => {
+  if (value.startsAt >= value.endsAt) context.addIssue({ code: z.ZodIssueCode.custom, path: ['endsAt'], message: 'End date must be after start date' });
+});
+const campaignUpdate = z.object(campaignFields).partial().strict().superRefine((value, context) => {
+  if (value.startsAt && value.endsAt && value.startsAt >= value.endsAt) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['endsAt'], message: 'End date must be after start date' });
+  }
+});
+const orderTracking = z.object({
+  orderNumber: text(80).min(1),
+  phoneOrEmail: text(254).min(3),
+}).strict();
 module.exports = {
   authRegister,
   authLogin,
+  authGoogle,
+  authPasswordResetCheck,
+  authPhoneVerify,
+  authAdminPhoneLogin,
+  authEmailVerify,
+  authFirebaseLogin,
   profileUpdate,
   categoryCreate,
   categoryUpdate,
   productCreate,
   productUpdate,
   personCreate,
-  supplierCreate,
   personUpdate,
   stockUpdate,
   orderCreate,
@@ -212,6 +334,16 @@ module.exports = {
   feedbackCreate,
   feedbackUpdate,
   settingsUpdate,
-  purchaseOrderCreate,
-  purchaseOrderStatus,
+  currencyPreference,
+  wishlistProduct,
+  addressCreate,
+  addressUpdate,
+  messageCreate,
+  returnCreate,
+  returnUpdate,
+  productRequestCreate,
+  productRequestUpdate,
+  campaignCreate,
+  campaignUpdate,
+  orderTracking,
 };

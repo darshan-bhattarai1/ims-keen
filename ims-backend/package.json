@@ -8,6 +8,8 @@
     "start": "node src/server.js",
     "dev": "nodemon src/server.js",
     "seed": "node src/seed.js",
+    "migrate:b2c": "node src/migrateB2c.js",
+    "migrate:variants": "node src/migrateVariants.js",
     "check": "node --check src/server.js && node --check src/seed.js && node --check tests/e2e.js",
     "test": "node tests/e2e.js"
   },

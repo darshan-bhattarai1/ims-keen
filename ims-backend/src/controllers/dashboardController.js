@@ -16,13 +16,24 @@ exports.dashboard = asyncHandler(async (_req, res) => {
       { $sort: { '_id.sortMonth': 1 } },
     ]),
     Product.aggregate([
-      { $match: { isActive: true } }, { $lookup: { from: 'categories', localField: 'category', foreignField: '_id', as: 'category' } },
+      { $match: { isActive: true } },
+      { $project: {
+        category: 1,
+        inventoryStock: {
+          $cond: [
+            { $gt: [{ $size: { $ifNull: ['$variants', []] } }, 0] },
+            { $reduce: { input: '$variants', initialValue: 0, in: { $add: ['$$value', '$$this.stock'] } } },
+            '$stock',
+          ],
+        },
+      } },
+      { $lookup: { from: 'categories', localField: 'category', foreignField: '_id', as: 'category' } },
       { $unwind: { path: '$category', preserveNullAndEmptyArrays: true } },
-      { $group: { _id: '$category.name', stock: { $sum: '$stock' } } }, { $sort: { stock: -1 } },
+      { $group: { _id: '$category.name', stock: { $sum: '$inventoryStock' } } }, { $sort: { stock: -1 } },
     ]),
     Order.find().sort({ createdAt: -1 }).limit(8).populate('customer', 'name'),
     Feedback.find().sort({ createdAt: -1 }).limit(8).populate('user', 'name'),
-    Product.find({ isActive: true, $expr: { $lte: ['$stock', '$minStock'] } }).select('name sku stock minStock availabilityStatus').sort({ stock: 1 }).limit(10),
+    Product.find({ isActive: true }).select('name sku stock minStock availabilityStatus variants'),
   ]);
   const monthMap = new Map();
   monthlyRows.forEach((row) => {
@@ -34,6 +45,18 @@ exports.dashboard = asyncHandler(async (_req, res) => {
   });
   const monthlySales = [...monthMap.values()];
   const stockByCategory = categoryRows.map((row) => ({ name: row._id || 'Uncategorized', stock: row.stock }));
+  const lowStockAlerts = reorderAlerts.flatMap((product) => (product.variants?.length
+    ? product.variants.filter((variant) => variant.stock <= variant.lowStockLevel).map((variant) => ({
+      product: product.id, name: product.name, sku: variant.sku, variantId: variant.id,
+      variantLabel: variant.label, stock: variant.stock, minStock: variant.lowStockLevel,
+      availabilityStatus: product.availabilityStatus,
+    }))
+    : product.stock <= product.minStock ? [{
+      product: product.id, name: product.name, sku: product.sku,
+      stock: product.stock, minStock: product.minStock, availabilityStatus: product.availabilityStatus,
+    }] : []))
+    .sort((left, right) => left.stock - right.stock)
+    .slice(0, 10);
   const summary = { totalRevenue: revenue[0]?.total || 0, newOrders, activeProducts, activeCustomers };
-  res.json({ data: { summary, ...summary, monthlySales, stockByCategory, recentOrders, recentFeedback, reorderAlerts } });
+  res.json({ data: { summary, ...summary, monthlySales, stockByCategory, recentOrders, recentFeedback, reorderAlerts: lowStockAlerts } });
 });

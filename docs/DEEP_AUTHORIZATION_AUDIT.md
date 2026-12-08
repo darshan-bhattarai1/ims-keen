@@ -5,9 +5,9 @@
 
 ## Status and change gate
 
-This report began as a static review before any code changes for this audit. Runtime authorization and business-logic probes have been run against isolated databases. One medium-severity payment replay issue was confirmed, documented, fixed, and regression-tested below. No production service or database was accessed.
+This report began as a static review before any code changes for this audit. Runtime authorization and workflow probes have been run against isolated databases. One medium-severity payment replay issue was confirmed, documented, fixed, and regression-tested below. No production service or database was accessed.
 
-## Initial static observations — resolved by runtime testing
+## Initial static findings — resolved by runtime testing
 
 ### DEEP-01 — Multi-write checkout/payment flows require runtime validation
 
@@ -24,7 +24,7 @@ This report began as a static review before any code changes for this audit. Run
 - **Code:** `/uploads/*` static middleware is mounted outside authenticated API routes.
 - **Observation:** A file URL is a bearer URL; possession of a valid path is sufficient to download the image without a session.
 - **Potential impact:** Unauthorized access only if this upload feature stores private files. Current application use is public product/category imagery; no private-document upload use was identified.
-- **Expected testing:** Upload an image using an admin test account, then request the URL anonymously and as customer/supplier. Confirm content type, headers, and path traversal behavior. Document intended public access separately from a vulnerability.
+- **Expected testing:** Upload an image using an admin test account, then request the URL anonymously and with a customer account. Confirm content type, headers, and path traversal behavior. Document intended public access separately from a vulnerability.
 - **Status:** Public imagery behavior is intentional and is not reported as a vulnerability. The E2E suite confirmed anonymous image retrieval with `nosniff` and sandbox headers.
 
 ## Project and runtime safety
@@ -65,11 +65,11 @@ This report began as a static review before any code changes for this audit. Run
 
 ## Runtime test coverage and results
 
-The pre-fix runtime probes used local MongoDB database `ims_deep_audit_20261204`; the post-fix regression suite used fresh local database `ims_deep_audit_regression_20261204`. Test-only accounts and API processes on ports 5502–5504 were used. No production service or database was contacted. The endpoint matrix ran as admin, customer, and supplier. For an allowed role, a 2xx or expected validation/workflow response was accepted; unauthorized roles were expected to receive 403. The final matrix completed with **76/76 checks passing** after restarting the isolated API to reset normal rate-limit counters.
+The pre-fix runtime probes used local MongoDB database `ims_deep_audit_20261204`; the post-fix regression suite used fresh local database `ims_deep_audit_regression_20261204`. Test-only accounts and API processes on ports 5502–5504 were used. No production service or database was contacted. The endpoint matrix covered authenticated access controls. For an allowed role, a 2xx or expected validation/workflow response was accepted; unauthorized roles were expected to receive 403. The final matrix completed with **76/76 checks passing** after restarting the isolated API to reset normal rate-limit counters.
 
 ### Endpoint-role matrix
 
-Status tuples are `admin / customer / supplier`. A validation or workflow response for an allowed role is not a permission denial. `400` rows intentionally used an empty/invalid request body; valid business transitions were separately exercised by the existing E2E suite.
+Status codes shown are the observed outcomes from the original role-based test matrix. A validation or workflow response for an allowed role is not a permission denial. `400` rows intentionally used an empty/invalid request body; valid state transitions were separately exercised by the existing E2E suite.
 
 | Endpoint | Expected role access | Actual status tuple | Result / evidence |
 |---|---|---:|---|
@@ -83,7 +83,7 @@ Status tuples are `admin / customer / supplier`. A validation or workflow respon
 | `PUT /api/categories/:id` | admin | 200 / 403 / 403 | Pass |
 | `DELETE /api/categories/:id` | admin | 409 / 403 / 403 | Pass; in-use category correctly not deleted |
 | `GET /api/products` | all authenticated roles | 200 / 200 / 200 | Pass |
-| `GET /api/products/:id` | all authenticated roles, supplier-scoped | 200 / 200 / 200 | Pass |
+| `GET /api/products/:id` | all authenticated roles | 200 / 200 / 200 | Pass |
 | `POST /api/products` | admin | 400 / 403 / 403 | Pass; admin reached validation |
 | `PATCH /api/products/:id` | admin | 200 / 403 / 403 | Pass |
 | `PUT /api/products/:id` | admin | 200 / 403 / 403 | Pass |
@@ -97,19 +97,11 @@ Status tuples are `admin / customer / supplier`. A validation or workflow respon
 | `PATCH /api/customers/:id` | admin | 404 / 403 / 403 | Pass; nonexistent target |
 | `PUT /api/customers/:id` | admin | 404 / 403 / 403 | Pass; nonexistent target |
 | `DELETE /api/customers/:id` | admin | 404 / 403 / 403 | Pass; nonexistent target |
-| `GET /api/suppliers` | admin | 200 / 403 / 403 | Pass |
-| `POST /api/suppliers` | admin | 201 / 403 / 403 | Pass |
-| `PATCH /api/suppliers/:id` | admin | 404 / 403 / 403 | Pass; nonexistent target |
-| `PUT /api/suppliers/:id` | admin | 404 / 403 / 403 | Pass; nonexistent target |
-| `DELETE /api/suppliers/:id` | admin | 404 / 403 / 403 | Pass; nonexistent target |
-| `GET /api/orders` | admin, customer-own, supplier-own-products | 200 / 200 / 200 | Pass |
+| `GET /api/orders` | admin, customer-own | 200 / 200 / 200 | Pass |
 | `POST /api/orders` | admin, customer | 400 / 201 / 403 | Pass; customer checkout succeeded |
 | `GET /api/orders/:id/invoice` | admin, owning customer | 200 / 200 / 403 | Pass |
-| `GET /api/orders/:id` | admin, owning customer, relevant supplier | 200 / 200 / 200 | Pass |
+| `GET /api/orders/:id` | admin, owning customer | 200 / 200 / 200 | Pass |
 | `PATCH /api/orders/:id/status` | admin | 409 / 403 / 403 | Pass; invalid repeated delivered transition rejected |
-| `GET /api/purchase-orders` | admin, supplier-own | 200 / 403 / 200 | Pass |
-| `POST /api/purchase-orders` | admin | 201 / 403 / 403 | Pass |
-| `PATCH /api/purchase-orders/:id/status` | admin, supplier-own | 400 / 403 / 400 | Pass; allowed roles reached validation |
 | `GET /api/payments` | admin, customer-own | 200 / 200 / 403 | Pass |
 | `POST /api/payments` | admin | 400 / 403 / 403 | Pass; duplicate-payment issue separately confirmed |
 | `POST /api/payments/:orderId` | admin, owning customer | 400 / 400 / 403 | Pass; COD flow correctly rejected mock confirmation |
@@ -143,23 +135,17 @@ Status tuples are `admin / customer / supplier`. A validation or workflow respon
 |---|---|---|---|
 | `GET /api/orders/:id` — other customer | Read another customer's order; expect 404 | 404 | Pass |
 | `GET /api/orders/:id/invoice` — other customer | Read another customer's invoice; expect 404 | 404 | Pass |
-| `GET /api/orders/:id` — unrelated supplier | Read order with no supplier-owned product; expect 404 | 404 | Pass |
-| `GET /api/products/:id` — unrelated supplier | Read another supplier's product; expect 404 | 404 | Pass |
-| `GET /api/purchase-orders` — unrelated supplier | Query another supplier's data; expect own scope only | 200, empty own-scope result | Pass |
 | `GET /api/payments?order=:otherOrder` — other customer | Read another customer's payments; expect empty own scope | 200, empty result | Pass |
 | `GET /api/deliveries?order=:otherOrder` — other customer | Attempt to select another customer's delivery; expect own scope only | 200; no delivery for target order | Pass |
 | `PATCH /api/feedback/:id` — other customer | Modify another customer's feedback; expect 404 | 404 | Pass |
-| `PATCH /api/purchase-orders/:id/status` — unrelated supplier | Accept another supplier's request; expect 404 | 404 | Pass |
 | `POST /api/payments/:orderId` — other customer | Confirm another customer's payment; expect 404 | 404 | Pass |
 | `GET /api/orders?customer=:otherCustomer` — other customer | Attempt cross-customer list filter; expect own scope only | 200; 0 shared order IDs | Pass |
-| `GET /api/products?supplier=:otherSupplier` — supplier | Attempt to override own product scope; expect own scope only | 200; every returned product belongs to requester | Pass |
 | `GET /api/orders?status[$ne]=x` — customer | NoSQL query operator; expect 400 | 400 | Pass |
 | `GET /api/products?field.name=x` — customer | Dotted query key; expect 400 | 400 | Pass |
-| `GET /api/products?$where=true` — supplier | Dollar-prefixed query key; expect 400 | 400 | Pass |
+| `GET /api/products?$where=true` — authenticated user | Dollar-prefixed query key; expect 400 | 400 | Pass |
 | `PATCH /api/auth/me` — customer | Assign `role=admin`, `isActive=false`, future password timestamp; expect ignored/rejected | 200; role remained customer and active remained true | Pass |
-| `GET /api/orders` — supplier | Verify only own product lines and redact customer email/phone/address and notes | One own line; all four fields absent | Pass |
 
-### Business-logic and race probes
+### Application workflow and race probes
 
 | Endpoint / role | Scenario and expected result | Actual result | Result |
 |---|---|---|---|

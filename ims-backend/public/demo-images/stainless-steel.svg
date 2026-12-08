@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 360" role="img" aria-labelledby="title">
+  <title id="title">Stainless steel bowls illustration</title>
+  <rect width="480" height="360" rx="28" fill="#e7edf1"/>
+  <circle cx="240" cy="170" r="118" fill="#ccd8df"/>
+  <path d="M127 161h226c-9 68-47 104-113 104s-104-36-113-104z" fill="#8496a1"/>
+  <path d="M146 161c12 42 46 63 94 63s82-21 94-63" fill="none" stroke="#dce5e9" stroke-width="10"/>
+  <path d="M168 135c12-44 36-67 72-67s60 23 72 67z" fill="#afbec6"/>
+  <path d="M190 129c10-25 26-38 50-38s40 13 50 38" fill="none" stroke="#e7edf1" stroke-width="8"/>
+  <text x="240" y="310" text-anchor="middle" fill="#344355" font-family="Arial,sans-serif" font-size="21" font-weight="700">STAINLESS STEEL</text>
+</svg>

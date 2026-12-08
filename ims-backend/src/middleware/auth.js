@@ -13,15 +13,33 @@ const protect = asyncHandler(async (req, res, next) => {
   } catch {
     return res.status(401).json({ message: 'Invalid or expired token' });
   }
-  const user = await User.findById(payload.sub);
+  const user = await User.findById(payload.sub).select('+firebaseUid');
   if (!user || !user.isActive) return res.status(401).json({ message: 'Account is unavailable' });
   if (user.passwordChangedAt && (!Number.isInteger(payload.iat)
     || payload.iat < Math.floor(user.passwordChangedAt.getTime() / 1000))) {
     return res.status(401).json({ message: 'Password changed; sign in again' });
   }
+  const tokenVersion = user.tokenVersion || 0;
+  if (!Number.isSafeInteger(payload.tv) || payload.tv < 0
+    || !Number.isSafeInteger(tokenVersion) || payload.tv !== tokenVersion) {
+    return res.status(401).json({ message: 'Session invalidated; sign in again' });
+  }
   req.user = user;
   next();
 });
+
+function requireVerifiedCustomer(req, res, next) {
+  const developmentMode = ['development', 'test'].includes(process.env.NODE_ENV);
+  const verificationRequired = process.env.REQUIRE_CUSTOMER_VERIFICATION === 'true'
+    || (!developmentMode && process.env.REQUIRE_CUSTOMER_VERIFICATION !== 'false');
+  if (!verificationRequired || !req.user || req.user.role !== 'customer') {
+    return next();
+  }
+  if (!req.user.phoneVerified || !req.user.emailVerified) {
+    return res.status(403).json({ message: 'Verify your phone number and email address before continuing' });
+  }
+  return next();
+}
 
 function allowRoles(...roles) {
   return (req, res, next) => {
@@ -32,4 +50,4 @@ function allowRoles(...roles) {
   };
 }
 
-module.exports = { protect, allowRoles };
+module.exports = { protect, allowRoles, requireVerifiedCustomer };

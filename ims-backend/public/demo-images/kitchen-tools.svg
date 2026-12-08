@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 360" role="img" aria-labelledby="title">
+  <title id="title">Kitchen tools illustration</title>
+  <rect width="480" height="360" rx="28" fill="#e7efe8"/>
+  <circle cx="240" cy="170" r="118" fill="#cddfcf"/>
+  <path d="M167 111c-19 27-21 56-3 72 16 15 37 10 43-7l10-65M201 179l-28 91" fill="#587765"/>
+  <path d="M294 106c-25 0-44 22-44 49 0 25 15 43 35 45v82h20v-82c20-2 35-20 35-45 0-27-20-49-46-49z" fill="#879f8b"/>
+  <text x="240" y="310" text-anchor="middle" fill="#344355" font-family="Arial,sans-serif" font-size="21" font-weight="700">KITCHEN TOOLS</text>
+</svg>

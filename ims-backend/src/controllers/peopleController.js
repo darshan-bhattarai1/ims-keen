@@ -1,10 +1,10 @@
-const { User, Product, Order, asyncHandler, escapeRegex, pagination, omitPassword } = require('./shared');
+const { User, Order, asyncHandler, escapeRegex, pagination, omitPassword } = require('./shared');
 
 exports.listPeople = (role) => asyncHandler(async (req, res) => {
   const filter = { role };
   if (req.query.search) {
     const search = new RegExp(escapeRegex(req.query.search), 'i');
-    filter.$or = [{ name: search }, { email: search }, { phone: search }, { companyName: search }];
+    filter.$or = [{ name: search }, { email: search }, { phone: search }];
   }
   if (req.query.active !== undefined) filter.isActive = req.query.active !== 'false';
   const { page, limit, skip } = require('../utils/api').pagination(req.query);
@@ -21,8 +21,6 @@ exports.listPeople = (role) => asyncHandler(async (req, res) => {
       ]);
       item.orderCount = orderCount;
       item.totalSpent = spent[0]?.total || 0;
-    } else {
-      item.productCount = await Product.countDocuments({ supplier: person._id, isActive: true });
     }
     return item;
   }));
@@ -30,18 +28,27 @@ exports.listPeople = (role) => asyncHandler(async (req, res) => {
 });
 
 exports.createPerson = (role) => asyncHandler(async (req, res) => {
-  const { name, email, password, phone, address, companyName } = req.body;
+  const { name, email, password, phone, address } = req.body;
   if (!name || !email || !password) return res.status(400).json({ message: 'Name, email and password are required' });
   if (String(password).length < 8) return res.status(400).json({ message: 'Password must be at least 8 characters' });
-  const data = await User.create({ name, email, password, phone, address, companyName, role });
+  const data = await User.create({ name, email, password, phone, address, role });
   res.status(201).json({ data });
 });
 
 exports.updatePerson = (role) => asyncHandler(async (req, res) => {
   const person = await User.findOne({ _id: req.params.id, role });
   if (!person) return res.status(404).json({ message: `${role} not found` });
-  for (const key of ['name', 'email', 'phone', 'address', 'companyName', 'isActive']) {
+  for (const key of ['name', 'phone', 'address', 'isActive']) {
     if (req.body[key] !== undefined) person[key] = req.body[key];
+  }
+  if (req.body.email !== undefined) {
+    const nextEmail = String(req.body.email).toLowerCase().trim();
+    if (nextEmail !== person.email) {
+      person.email = nextEmail;
+      person.emailVerified = false;
+      person.emailVerifiedAt = null;
+      person.googleId = undefined;
+    }
   }
   if (req.body.active !== undefined) person.isActive = Boolean(req.body.active);
   if (req.body.password !== undefined) {

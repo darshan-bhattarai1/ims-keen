@@ -15,17 +15,47 @@ function reportRange(query) {
 }
 
 
+const netLineRevenue = {
+  $cond: [
+    { $gt: ['$subtotal', 0] },
+    { $multiply: ['$items.lineTotal', { $divide: [{ $max: [0, { $subtract: ['$subtotal', { $ifNull: ['$discount', 0] }] }] }, '$subtotal'] }] },
+    0,
+  ],
+};
+
+const purchaseUnitCost = {
+  $ifNull: [
+    '$unitCost',
+    {
+      $let: {
+        vars: {
+          matchedVariant: {
+            $first: {
+              $filter: {
+                input: { $ifNull: ['$product.variants', []] },
+                as: 'variant',
+                cond: { $eq: ['$$variant._id', '$variantId'] },
+              },
+            },
+          },
+        },
+        in: { $ifNull: ['$$matchedVariant.costPrice', '$product.costPrice'] },
+      },
+    },
+  ],
+};
+
 exports.salesReport = asyncHandler(async (req, res) => {
   const { from, to } = reportRange(req.query);
   const match = { createdAt: { $gte: from, $lte: to }, status: { $ne: 'cancelled' } };
   const orderRows = await Order.aggregate([
     { $match: match }, { $unwind: '$items' },
     ...(req.query.brand ? [{ $match: { 'items.brand': req.query.brand } }] : []),
-    { $group: { _id: { date: { $dateToString: { format: '%Y-%m-%d', date: '$createdAt', timezone: 'Asia/Kathmandu' } }, brand: '$items.brand' }, revenue: { $sum: '$items.lineTotal' }, orderIds: { $addToSet: '$_id' } } },
-    { $project: { date: '$_id.date', brand: '$_id.brand', revenue: 1, orderCount: { $size: '$orderIds' } } },
-    { $sort: { date: 1, brand: 1 } },
+    { $group: { _id: { date: { $dateToString: { format: '%Y-%m-%d', date: '$createdAt', timezone: 'Asia/Kathmandu' } }, brand: '$items.brand', variantSku: '$items.sku', variantLabel: '$items.variantLabel' }, revenue: { $sum: netLineRevenue }, orderIds: { $addToSet: '$_id' } } },
+    { $project: { date: '$_id.date', brand: '$_id.brand', variantSku: '$_id.variantSku', variantLabel: '$_id.variantLabel', revenue: { $round: ['$revenue', 2] }, orderCount: { $size: '$orderIds' } } },
+    { $sort: { date: 1, brand: 1, variantSku: 1 } },
   ]);
-  const revenue = orderRows.reduce((sum, row) => sum + row.revenue, 0);
+  const revenue = Math.round(orderRows.reduce((sum, row) => sum + row.revenue, 0) * 100) / 100;
   const orderCounts = await Order.aggregate([
     { $match: match },
     { $unwind: '$items' },
@@ -45,8 +75,8 @@ exports.purchasesReport = asyncHandler(async (req, res) => {
     { $match: match },
     { $lookup: { from: 'products', localField: 'product', foreignField: '_id', as: 'product' } }, { $unwind: '$product' },
     ...(req.query.brand ? [{ $match: { 'product.brand': req.query.brand } }] : []),
-    { $group: { _id: { product: '$product.name', sku: '$product.sku', brand: '$product.brand', date: { $dateToString: { format: '%Y-%m-%d', date: '$createdAt', timezone: 'Asia/Kathmandu' } } }, quantity: { $sum: '$quantity' }, totalCost: { $sum: { $multiply: ['$quantity', { $ifNull: ['$unitCost', '$product.costPrice'] }] } } } },
-    { $project: { name: '$_id.product', sku: '$_id.sku', brand: '$_id.brand', date: '$_id.date', quantity: 1, totalCost: 1 } },
+    { $group: { _id: { product: '$product.name', sku: { $cond: [{ $gt: [{ $strLenCP: { $ifNull: ['$variantSku', ''] } }, 0] }, '$variantSku', '$product.sku'] }, variantLabel: '$variantLabel', brand: '$product.brand', date: { $dateToString: { format: '%Y-%m-%d', date: '$createdAt', timezone: 'Asia/Kathmandu' } } }, quantity: { $sum: '$quantity' }, totalCost: { $sum: { $multiply: ['$quantity', purchaseUnitCost] } } } },
+    { $project: { name: '$_id.product', sku: '$_id.sku', variantLabel: '$_id.variantLabel', brand: '$_id.brand', date: '$_id.date', quantity: 1, totalCost: 1 } },
     { $sort: { date: -1 } },
   ]);
   res.json({ data: { data: rows } });
@@ -59,14 +89,14 @@ exports.salesVsPurchasesReport = asyncHandler(async (req, res) => {
       { $match: { createdAt: { $gte: from, $lte: to }, status: { $ne: 'cancelled' } } },
       { $unwind: '$items' },
       ...(req.query.brand ? [{ $match: { 'items.brand': req.query.brand } }] : []),
-      { $group: { _id: { $dateToString: { format: '%Y-%m-%d', date: '$createdAt', timezone: 'Asia/Kathmandu' } }, revenue: { $sum: '$items.lineTotal' } } },
+      { $group: { _id: { $dateToString: { format: '%Y-%m-%d', date: '$createdAt', timezone: 'Asia/Kathmandu' } }, revenue: { $sum: netLineRevenue } } },
     ]),
     StockMovement.aggregate([
       { $match: { type: 'purchase', createdAt: { $gte: from, $lte: to } } },
       { $lookup: { from: 'products', localField: 'product', foreignField: '_id', as: 'product' } },
       { $unwind: '$product' },
       ...(req.query.brand ? [{ $match: { 'product.brand': req.query.brand } }] : []),
-      { $group: { _id: { $dateToString: { format: '%Y-%m-%d', date: '$createdAt', timezone: 'Asia/Kathmandu' } }, purchaseCost: { $sum: { $multiply: ['$quantity', { $ifNull: ['$unitCost', '$product.costPrice'] }] } } } },
+      { $group: { _id: { $dateToString: { format: '%Y-%m-%d', date: '$createdAt', timezone: 'Asia/Kathmandu' } }, purchaseCost: { $sum: { $multiply: ['$quantity', purchaseUnitCost] } } } },
     ]),
   ]);
   const rows = new Map();
@@ -84,8 +114,8 @@ exports.topProductsReport = asyncHandler(async (req, res) => {
   const rows = await Order.aggregate([
     { $match: { createdAt: { $gte: from, $lte: to }, status: { $ne: 'cancelled' } } }, { $unwind: '$items' },
     ...(req.query.brand ? [{ $match: { 'items.brand': req.query.brand } }] : []),
-    { $group: { _id: { name: '$items.name', sku: '$items.sku', brand: '$items.brand' }, quantitySold: { $sum: '$items.quantity' }, revenue: { $sum: '$items.lineTotal' } } },
-    { $project: { name: '$_id.name', sku: '$_id.sku', brand: '$_id.brand', quantitySold: 1, revenue: 1 } },
+    { $group: { _id: { name: '$items.name', sku: '$items.sku', variantLabel: '$items.variantLabel', brand: '$items.brand' }, quantitySold: { $sum: '$items.quantity' }, revenue: { $sum: '$items.lineTotal' } } },
+    { $project: { name: '$_id.name', sku: '$_id.sku', variantLabel: '$_id.variantLabel', brand: '$_id.brand', quantitySold: 1, revenue: 1 } },
     { $sort: { quantitySold: -1 } }, { $limit: 20 },
   ]);
   res.json({ data: { data: rows } });

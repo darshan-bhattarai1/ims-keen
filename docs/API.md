@@ -1,6 +1,6 @@
 # API reference
 
-Base URL: `http://localhost:5000/api`. Except for health, registration, login and static uploaded images, endpoints require `Authorization: Bearer <JWT>`. Monetary values are NPR. Lists use `?page=1&limit=20` (limit capped at 100) and return:
+Base URL: `http://localhost:5055/api`. Public storefront routes under `/public`, health, registration, login and static uploaded images do not require authentication. Other routes require `Authorization: Bearer <JWT>` and admin routes require the admin role. Monetary order values are NPR. Lists use `?page=1&limit=20` (limit capped at 100) and return:
 
 ```json
 {
@@ -11,28 +11,48 @@ Base URL: `http://localhost:5000/api`. Except for health, registration, login an
 
 Body validation errors return HTTP 400 with `{ "message": "Request validation failed", "errors": [{ "field": "name", "message": "..." }] }`. Other API errors return `{ "message": "..." }`. Request bodies shown below are JSON unless marked multipart.
 
-Nested/object query values, dotted keys and keys beginning with `$` return HTTP 400. Brand, order/payment/delivery/purchase/feedback status, and stock-status filters accept only their documented enum values.
+Nested/object query values, dotted keys and keys beginning with `$` return HTTP 400. Brand, order/payment/delivery/feedback status, and stock-status filters accept only their documented enum values.
 
 ## Health and authentication
 
 | Method and path | Access | Request body / query | Success response |
 |---|---|---|---|
 | `GET /health` | Public | — | `{ "status": "ok", "service": "ims-backend" }` |
-| `POST /auth/register` | Public; creates customer or supplier | `{ "name": "Sita Gurung", "email": "sita@example.com", "password": "AtLeast8Chars", "phone": "+977 9800000000", "address": "Lakeside, Pokhara", "role": "customer" }`. For suppliers, use `"role":"supplier"` and include `"companyName":"Pokhara Kitchen Traders"`. | `201 { "data": { "_id": "...", "name": "Sita Gurung", "role": "customer" }, "token": "..." }` |
-| `POST /auth/login` | Public | `{ "email": "admin@example.com", "password": "Admin123!", "role": "admin" }`; role is optional. | `{ "data": { "_id": "...", "email": "admin@example.com", "role": "admin" }, "token": "..." }` |
-| `GET /auth/me` | Any authenticated user | — | `{ "data": { "_id": "...", "name": "...", "role": "supplier" } }` |
+| `POST /auth/register` | Public; creates customer | `{ "name": "Sita Gurung", "email": "sita@example.com", "password": "AtLeast8Chars", "phone": "+977 9800000000" }` | `201 { "data": { "_id": "...", "name": "Sita Gurung", "role": "customer" }, "token": "..." }` |
+| `POST /auth/password-reset/check` | Public; rate-limited to 10 requests per 5 minutes | `{ "email": "admin@example.com", "role": "admin" }` or customer role | Always returns `200 { "data": { "accepted": true, "message": "..." } }` regardless of whether the account exists, preventing email/role enumeration. Excess requests return `429`. |
+| `POST /auth/login` | Public; customer credentials | `{ "email": "sita@example.com", "password": "Customer123!" }` | `{ "data": { "_id": "...", "email": "sita@example.com", "role": "customer" }, "token": "..." }` |
+| `POST /auth/admin/login` | Public; administrator credentials | `{ "email": "admin@example.com", "password": "AdminPassword123!" }` | `{ "data": { "_id": "...", "email": "admin@example.com", "role": "admin" }, "token": "..." }` |
+| `POST /auth/admin/phone-login` | Public; rate-limited; Firebase SMS-verified phone ID token | `{ "firebaseIdToken": "<Firebase phone ID token>" }` | `{ "data": { "_id": "...", "phone": "+9779800000000", "role": "admin" }, "token": "..." }`; succeeds only when the phone matches exactly one active admin. |
+| `POST /auth/firebase/login` | Public; recent, verified Firebase Email/Password identity for an active account | `{ "firebaseIdToken": "<Firebase ID token>", "password": "NewPassword123", "role": "admin" }`; `role` is optional and defaults to `customer`. The backend independently verifies the supplied password with Firebase Identity Toolkit and checks that its UID/email match the ID token before synchronizing the API password. The verified Firebase UID is bound to the account. | `{ "data": { "_id": "...", "email": "admin@example.com", "role": "admin" }, "token": "..." }` |
+| `POST /auth/phone/verify` | Authenticated customer | `{ "firebaseIdToken": "<Firebase phone-auth ID token>" }` | `{ "data": { "_id": "...", "phoneVerified": true } }` |
+| `POST /auth/email/verify` | Authenticated customer | `{ "firebaseIdToken": "<Firebase verified-email ID token>" }` | `{ "data": { "_id": "...", "emailVerified": true } }` |
+| `GET /auth/me` | Any authenticated user | — | `{ "data": { "_id": "...", "name": "...", "role": "customer" } }` |
 | `PATCH /auth/me`, `PUT /auth/me` | Any authenticated user | Profile fields; include `"currentPassword":"CurrentPassword123"` when changing `email` or `password`. | `{ "data": { "_id": "...", "name": "Sita Gurung" } }` |
 
 Passwords are never included in success responses.
+
+## Public storefront
+
+Public product payloads include selling prices and active campaign discounts, but omit cost price and exact stock quantity. Availability is presented as a coarse stock label. The full public catalogue is available through pagination; filtering supports `search`, `brand`, `category`, `sort`, `page`, and `limit`. Brand is `NK Gold` or `Action Flame`; sort is `newest` or `name`. The server recalculates campaign discounts when an order is placed.
+
+| Method and path | Access | Request body / query | Success response |
+|---|---|---|---|
+| `GET /public/products` | Public | Catalog filters above | `{ "data": [{ "id":"...", "name":"Gold Saucepan", "sellingPrice":1120, "discountPercent":0, "availabilityStatus":"in-stock", "stockLabel":"in stock", "variants":[{"id":"...","label":"26 cm","attributes":{"size":"26 cm"},"price":1120,"stockLabel":"in stock"}] }], "pagination":{...} }` |
+| `GET /public/products/:id` | Public | Product ID | `{ "data": { "id":"...", "name":"Gold Saucepan", "sellingPrice":1120, "discountPercent":0, "variants":[] } }` |
+| `GET /public/categories`, `GET /public/brands` | Public | — | `{ "data": [] }` |
+| `GET /public/new`, `GET /public/top-sales`, `GET /public/top-products` | Public | Same filters as catalog | Filtered product list. New arrivals are flagged products or products created within 30 days; top sales uses delivered orders; top products uses featured products. |
+| `GET /public/campaigns` | Public | — | `{ "data": [{ "id":"...", "title":"...", "startsAt":"...", "endsAt":"...", "percentDiscount":10 }] }`; only active campaigns are returned. |
+| `GET /public/currency` | Public | — | `{ "data": { "NPR":1, "INR":0.625, "USD":0.0071, "updatedAt":"..." } }`; rates are admin-maintained display conversions. Orders are still priced and charged in NPR. |
+| `POST /public/track` | Public; rate-limited | `{ "orderNumber":"ORD-...", "phoneOrEmail":"customer phone or email" }` | `{ "data": { "status":"shipped", "timeline":[{ "status":"processing", "createdAt":"..." }] } }`. A mismatch returns the same 404 as an unknown order. |
 
 ## Catalogue and inventory
 
 | Method and path | Access | Request body / query | Success response |
 |---|---|---|---|
-| `GET /products` | Any authenticated user; suppliers see assigned products | Optional `page`, `limit`, `search`, `brand`, `category`, `supplier`, `stockStatus`; only admins can filter by supplier | Paginated products. Non-admin users do not receive cost price; customers do not receive supplier details. |
-| `GET /products/:id` | Any authenticated user; supplier restricted to its own product | Product ID | `{ "data": { "_id": "...", "name": "Gold Saucepan", "sellingPrice": 1120, "stock": 12, "availabilityStatus": "in-stock" } }`; non-admin cost price is omitted, and customer supplier data is omitted. |
-| `POST /products` | Admin | `{ "name":"Gold Saucepan", "sku":"NKG-CK-020", "category":"<categoryId>", "supplier":"<supplierId>", "brand":"NK Gold", "costPrice":780, "sellingPrice":1120, "stock":12, "minStock":4, "minOrderQuantity":2, "availabilityStatus":"in-stock" }` | `201 { "data": { "_id": "...", "name": "Gold Saucepan", "stock": 12 } }` |
-| `PATCH /products/:id`, `PUT /products/:id` | Admin | Any product fields; for example `{ "sellingPrice":1190, "minStock":5, "minOrderQuantity":2, "availabilityStatus":"pre-order" }` | `{ "data": { "_id": "...", "sellingPrice": 1190 } }` |
+| `GET /products` | Any authenticated user | Optional `page`, `limit`, `search`, `brand`, `category`, `stockStatus` | Paginated products. Non-admin users do not receive cost prices or exact stock counts. |
+| `GET /products/:id` | Any authenticated user | Product ID | `{ "data": { "_id": "...", "name": "Gold Saucepan", "sellingPrice": 1120, "stockLabel": "in stock", "availabilityStatus": "in-stock" } }`; non-admin cost prices and exact stock counts are omitted. |
+| `POST /products` | Admin | `{ "name":"Gold Saucepan", "sku":"NKG-CK-020", "category":"<categoryId>", "brand":"NK Gold", "variants":[{"sku":"NKG-CK-020-26","label":"26 cm","price":1120,"costPrice":780,"stock":12,"lowStockLevel":4}] }` | `201 { "data": { "_id": "...", "name": "Gold Saucepan", "variants": [] } }` |
+| `PATCH /products/:id`, `PUT /products/:id` | Admin | Product fields, including up to 30 variants and five images; for example `{ "sellingPrice":1190, "minStock":5, "availabilityStatus":"pre-order" }` | `{ "data": { "_id": "...", "sellingPrice": 1190 } }` |
 | `DELETE /products/:id` | Admin | Product ID | `{ "data": { "_id": "...", "isActive": false }, "message": "Product deactivated" }` |
 | `GET /categories` | Any authenticated user | Optional `page`, `limit`, `search` | Paginated category list. |
 | `POST /categories` | Admin | `{ "name":"Cookware", "description":"Pots and pans", "imageUrl":"/uploads/image.png" }` | `201 { "data": { "_id": "...", "name": "Cookware" } }` |
@@ -41,9 +61,9 @@ Passwords are never included in success responses.
 | `GET /inventory` | Admin | Optional `brand`, `category`, `stockStatus=low-stock\|out-of-stock\|in-stock`, `page`, `limit` | `{ "data": [], "summary": { "totalProducts": 20, "lowStock": 2, "outOfStock": 1, "lowStockProducts": [] }, "pagination": { ... } }` |
 | `GET /inventory/report` | Admin | Same filters as `GET /inventory` | Inventory report with summary, valuation, and reorder alerts. |
 | `GET /inventory/movements` | Admin | Optional `productId`, `type`, `reason`, `page`, `limit` | Paginated movement list. |
-| `POST /inventory/update-stock`, `POST /inventory/adjustments` | Admin | `{ "productId":"<productId>", "type":"add", "quantity":5, "reason":"restock", "notes":"Supplier delivery" }`. `type` is `add`, `remove`, or `set`; legacy adjustment fields remain accepted. | `201 { "data": { "product": { "stock": 17 }, "movement": { "type": "purchase", "quantity": 5 } } }` |
+| `POST /inventory/update-stock`, `POST /inventory/adjustments` | Admin | `{ "productId":"<productId>", "type":"purchase", "quantity":5, "unitCost":780, "reason":"restock" }`. `unitCost` is optional and accepted only for `purchase`; other stock adjustment types remain supported. | `201 { "data": { "product": { "stock": 17 }, "movement": { "type": "purchase", "quantity": 5, "unitCost": 780 } } }` |
 
-## Customers and suppliers
+## Customers
 
 | Method and path | Access | Request body / query | Success response |
 |---|---|---|---|
@@ -51,24 +71,19 @@ Passwords are never included in success responses.
 | `POST /customers` | Admin | `{ "name":"Sita Gurung", "email":"sita@example.com", "password":"Customer123!", "phone":"+977 9800000000", "address":"Pokhara" }` | `201 { "data": { "_id": "...", "role": "customer" } }` |
 | `PATCH /customers/:id`, `PUT /customers/:id` | Admin | Any of `{ "name":"Sita Gurung", "phone":"+977 9800000000", "address":"Pokhara", "isActive":false, "password":"NewPassword123" }` | `{ "data": { "_id": "...", "isActive": false } }` |
 | `DELETE /customers/:id` | Admin | Customer ID | Deactivates the customer; returns `{ "data": { ... }, "message": "customer deactivated" }`. |
-| `GET /suppliers` | Admin | Optional `search`, `active`, `page`, `limit` | Paginated suppliers including active `productCount`. |
-| `POST /suppliers` | Admin | `{ "name":"Prakash Shrestha", "companyName":"Phewa Kitchen Suppliers", "email":"supplier@example.com", "password":"Supplier123!", "phone":"+977 9800000000", "address":"Pokhara" }` | `201 { "data": { "_id": "...", "role": "supplier" } }` |
-| `PATCH /suppliers/:id`, `PUT /suppliers/:id` | Admin | Any of `{ "name":"Prakash Shrestha", "companyName":"Phewa Traders", "phone":"+977 9800000000", "isActive":true }` | `{ "data": { "_id": "...", "isActive": true } }` |
-| `DELETE /suppliers/:id` | Admin | Supplier ID | Deactivates the supplier. |
-
 ## Customer orders, payments, deliveries, and feedback
 
 | Method and path | Access | Request body / query | Success response |
 |---|---|---|---|
-| `GET /orders` | Admin; customer sees own orders; supplier sees relevant orders | Optional `status`, `search`, `customer`, `page`, `limit` | Paginated order list. |
-| `POST /orders` | Admin or customer (customer ID is taken from JWT) | Up to 50 items, quantity 1–1000 per product line; `{ "items":[{ "product":"<productId>", "quantity":2 }], "paymentMethod":"cod", "shippingAddress":{"street":"Lakeside","city":"Pokhara","country":"Nepal"} }`. Customer discounts/taxes are ignored; only admins may supply a discount, which cannot exceed subtotal. Tax is computed on the server (currently zero until a tax policy is configured). | `201 { "data": { "_id": "...", "orderNumber": "ORD-...", "total": 2240, "status": "pending", "paymentStatus": "unpaid" } }` |
-| `GET /orders/:id` | Admin; owner customer; supplier whose product is in the order | Order ID | `{ "data": { "_id": "...", "items": [], "payment": {}, "delivery": {} } }`. Supplier views include only their products and subtotal, with customer contact/full address and whole-order payment amount redacted. |
+| `GET /orders` | Admin; customer sees own orders | Optional `status`, `search`, `customer`, `page`, `limit` | Paginated order list. |
+| `POST /orders` | Admin or customer (customer ID is taken from JWT) | Up to 50 lines, quantity 1–50 per product variant; duplicate product/variant lines are combined and also capped at 50. `{ "items":[{ "product":"<productId>", "variantId":"<variantId>", "quantity":2 }], "paymentMethod":"cod", "shippingAddress":{"street":"Lakeside","city":"Pokhara","country":"Nepal"} }`. The server selects the current price and campaign discount; client-supplied prices are rejected. Only admins may supply a discount, which cannot exceed subtotal. Tax is currently zero until a tax policy is configured. | `201 { "data": { "_id": "...", "orderNumber": "ORD-...", "total": 2240, "status": "pending", "paymentStatus": "unpaid" } }` |
+| `GET /orders/:id` | Admin or owner customer | Order ID | `{ "data": { "_id": "...", "items": [], "payment": {}, "delivery": {} } }`. |
 | `PATCH /orders/:id/status` | Admin | `{ "status":"processing" }`; next states are `processing`, `shipped`, `delivered`, or `cancelled` when allowed by the transition. | `{ "data": { "_id": "...", "status": "shipped" } }` |
 | `GET /orders/:id/invoice` | Admin or owner customer | Order ID | Printable HTML invoice; response content type is `text/html`. |
 | `GET /payments` | Admin or customer (own payments) | Optional `order`, `status`, `page`, `limit` | Paginated payment list. |
 | `POST /payments` | Admin only | `{ "order":"<orderId>", "amount":1120, "method":"cash", "transactionId":"optional-reference" }` | `201 { "data": { "_id": "...", "status": "paid" }, "orderPaymentStatus": "paid" }` |
 | `POST /payments/:orderId` | Admin or owner customer; development mock flow must be enabled | `{ "method":"online", "transactionId":"optional-reference" }`; use `{ "simulateFailure":true }` to exercise the retryable mock failure. Cancelled orders are rejected. Mock confirmation is always disabled in production, even if `ALLOW_MOCK_PAYMENTS=true`; use a verified provider integration for production payments. | Development only: `201 { "message":"Mock online payment confirmed", "data": { "payment": {}, "order": {} } }`; production: `403` |
-| `PATCH /payments/:id` | Admin | `{ "status":"refunded" }` | `{ "data": { "_id": "...", "status": "refunded" }, "orderPaymentStatus": "unpaid" }` |
+| `PATCH /payments/:id` | Admin | `{ "status":"refunded" }` to mark a full payment refunded; other accepted statuses are `pending`, `completed`, `paid`, and `failed`. | `{ "data": { "_id": "...", "status": "refunded" }, "orderPaymentStatus": "refunded" }`; the order status is recomputed from all payment records. |
 | `GET /deliveries` | Admin or customer (own deliveries) | Optional `status`, `order`, `page`, `limit` | Paginated deliveries. |
 | `POST /deliveries` | Admin | `{ "order":"<orderId>", "recipientName":"Sita Gurung", "phone":"+977 9800000000", "address":"Lakeside, Pokhara" }` | `201 { "data": { "_id": "...", "status": "pending" } }` |
 | `PATCH /deliveries/:id` | Admin | Any of `{ "status":"in_transit", "trackingNumber":"PKR-123", "estimatedDelivery":"2026-12-05T12:00:00.000Z" }`; delivery can be marked delivered only when its order is shipped. | `{ "data": { "_id": "...", "status": "in_transit" } }` |
@@ -77,13 +92,29 @@ Passwords are never included in success responses.
 | `POST /feedback` | Customer; only for their delivered orders | `{ "order":"<orderId>", "rating":5, "priceRating":4, "deliveryTimeRating":5, "comment":"Arrived safely in Pokhara" }` | `201 { "data": { "_id": "...", "rating": 5, "status": "pending" } }` |
 | `PATCH /feedback/:id`, `PUT /feedback/:id` | Admin moderates; customer edits own pending feedback | `{ "status":"published" }` for admin, or `{ "rating":4, "comment":"Updated feedback" }` for the owner. Published/rejected feedback cannot be edited by a customer. | `{ "data": { "_id": "...", "status": "published" }` |
 
-## Supplier purchase requests
+`POST /orders/:id/cancel` and `POST /orders/:id/reorder` are available to the owning customer. Cancellation is limited to eligible unpaid orders; reorder creates a new order using current availability and prices. An administrator may record a return refund using the return workflow below. Refund ledger entries adjust the order's paid balance but do not call a payment provider; any external payment must be refunded separately.
+
+## Customer account and store operations
+
+All `/account` endpoints require a customer JWT. Address, wishlist, notification, message, return, and product-request records are scoped to that customer. Admin support endpoints are under `/admin` and require an admin JWT.
 
 | Method and path | Access | Request body / query | Success response |
 |---|---|---|---|
-| `GET /purchase-orders` | Admin; supplier sees requests addressed to them | Optional `supplier`, `status`, `page`, `limit` | Paginated purchase requests with supplier/product details. |
-| `POST /purchase-orders` | Admin | `{ "supplier":"<supplierId>", "product":"<supplierProductId>", "quantity":10, "unitCost":780, "notes":"Please deliver this week" }` | `201 { "data": { "_id": "...", "orderNumber": "PO-...", "status": "requested", "quantity": 10, "totalCost": 7800 } }` |
-| `PATCH /purchase-orders/:id/status` | Admin or addressed supplier | Suppliers may set only `{ "status":"accepted" }`. Admins may deliver (receive stock) or cancel requests. Receipt increases stock and records a `StockMovement`. | `{ "data": { "_id": "...", "status": "delivered", "deliveredAt": "..." } }` |
+| `GET`, `PATCH /account/profile` | Customer | Profile fields; email change requires `currentPassword` | `{ "data": { "name":"...", "email":"...", "currencyPreference":"NPR" } }` |
+| `GET`, `POST /account/addresses`; `PATCH`, `DELETE /account/addresses/:id`; `PATCH /account/addresses/:id/default` | Customer | Address fields on create/update | Address data or `{ "message":"Address deleted" }` |
+| `GET`, `POST /account/wishlist`; `DELETE /account/wishlist/:productId` | Customer | `POST` body `{ "productId":"..." }` | Wishlist products omit cost price. |
+| `GET /account/recently-viewed`; `POST /account/recently-viewed/:productId` | Customer | Product ID | Recently viewed products, newest first. |
+| `GET /account/notifications`; `PATCH /account/notifications/:id/read` | Customer | — | Notification list and unread count; updates are owner-scoped. |
+| `GET`, `POST /account/messages` | Customer | `POST` body `{ "body":"..." }` | `{ "data": { "messages":[] } }` |
+| `GET /account/returns`; `POST /account/returns` | Customer; delivered owned order only | `{ "order":"<orderId>", "product":"<productId>", "quantity":1, "reason":"..." }` | `201 { "data": { "status":"pending", "refundAmount":0 } }` |
+| `GET /account/product-requests`; `POST /account/product-requests` | Customer | `{ "name":"...", "description":"...", "quantity":10, "targetPrice":100 }` | `201 { "data": { "status":"pending" } }` |
+| `PUT /account/settings/currency` | Customer | `{ "currencyPreference":"NPR|INR|USD" }` | `{ "data": { "currencyPreference":"INR" } }`; display preference only. |
+| `GET`, `POST /campaigns`; `PATCH`, `PUT`, `DELETE /campaigns/:id` | Admin | Campaign title, active dates, products, optional percent discount and banner | Campaign data; public catalog prices apply the best active campaign discount. |
+| `GET /admin/messages`; `POST /admin/messages/:id/reply` | Admin | Reply body `{ "body":"..." }` | Message thread; customer receives an in-app notification. |
+| `GET /admin/returns`; `PATCH /admin/returns/:id` | Admin | Status `approved`, `rejected`, or `refunded`; refund requires prior approval | Refund records the eligible order-item value in the payment ledger, reduces `paidAmount`, updates payment status, and notifies the customer. Concurrent duplicate refund attempts are rejected. This is bookkeeping only, not a transfer of funds. |
+| `GET /admin/product-requests`; `PATCH /admin/product-requests/:id` | Admin | Status `reviewing`, `fulfilled`, or `rejected` and optional `adminNote` | Updated request; customer receives an in-app notification. |
+
+Admin exchange rates are configured with `PUT /settings` using `currencyRates: { "INR":0.625, "USD":0.0071 }`; NPR is fixed at 1. Exchange rates and customer currency preferences affect storefront display only; order totals remain NPR.
 
 ## Dashboard, reports, settings, and images
 

@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 360" role="img" aria-labelledby="title">
+  <title id="title">Cookware illustration</title>
+  <rect width="480" height="360" rx="28" fill="#f3e7dd"/>
+  <circle cx="240" cy="170" r="118" fill="#e2c6af"/>
+  <path d="M142 158h196l-18 100H160z" fill="#344355"/>
+  <path d="M159 150h162v20H159z" fill="#718093"/>
+  <path d="M338 176h64v18h-68M142 176H78v18h68" fill="none" stroke="#344355" stroke-width="14" stroke-linecap="round"/>
+  <path d="M208 137c0-23 14-38 32-38s32 15 32 38" fill="none" stroke="#344355" stroke-width="12"/>
+  <text x="240" y="310" text-anchor="middle" fill="#344355" font-family="Arial,sans-serif" font-size="21" font-weight="700">COOKWARE</text>
+</svg>

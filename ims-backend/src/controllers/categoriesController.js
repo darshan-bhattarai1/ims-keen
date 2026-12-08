@@ -22,9 +22,11 @@ exports.createCategory = asyncHandler(async (req, res) => {
 });
 
 exports.updateCategory = asyncHandler(async (req, res) => {
-  const data = await Category.findByIdAndUpdate(req.params.id, {
-    $set: { name: req.body.name, description: req.body.description, imageUrl: req.body.imageUrl, isActive: req.body.isActive },
-  }, { new: true, runValidators: true });
+  const patch = {};
+  for (const key of ['name', 'description', 'imageUrl', 'isActive']) {
+    if (req.body[key] !== undefined) patch[key] = req.body[key];
+  }
+  const data = await Category.findByIdAndUpdate(req.params.id, { $set: patch }, { new: true, runValidators: true });
   if (!data) return res.status(404).json({ message: 'Category not found' });
   res.json({ data });
 });

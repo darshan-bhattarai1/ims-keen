@@ -1,100 +1,125 @@
-# NK Gupta Stores Inventory Management System
+# NK Gupta Stores
 
-A role-based wholesale inventory and order system for NK Gupta Stores in Pokhara, Nepal. It supports NK Gold and Action Flame, uses NPR, and includes an Express/MongoDB API and responsive React interface.
+NK Gupta Stores is a B2C kitchenware store based in Pokhara. Guests can browse and see prices, customers can order for their homes, and administrators can manage products, variant inventory, orders, campaigns, payments, deliveries, customer support, and reports.
 
-## Technology and structure
+## Tech stack
 
-- Backend: Node.js 18+, Express, Mongoose/MongoDB, JWT, Zod request validation, Helmet, and rate limiting.
-- Frontend: React, Vite, React Router, Tailwind CSS, Axios, Recharts, and reusable UI components.
-- `ims-backend/src/controllers/`: resource controllers, one per API resource.
-- `ims-backend/src/routes/`: resource route modules mounted by `src/app.js`.
-- `ims-backend/src/services/`: shared order calculation, stock deduction, and invoice generation.
-- `ims-backend/src/models/`: Mongoose schemas.
-- `ims-backend/tests/e2e.js`: end-to-end API flow test.
-- `ims-frontend/src/`: role-based screens, API/auth integration, shared UI and styling.
-- `docs/API.md`: endpoint, role, request, and response reference.
-- `docs/SECURITY_AUDIT.md`: latest security assessment scope, findings, regression evidence, and residual risks.
+- **Frontend:** React, Vite, React Router, Axios
+- **API:** Node.js, Express
+- **Database:** MongoDB with Mongoose
+- **Authentication:** bcrypt password hashing and HS256 JWTs
+
+## Folder structure
+
+```text
+ims-frontend/                 React storefront, customer account, and admin UI
+ims-backend/src/              Express API, models, routes, seed, and services
+ims-backend/public/           Original demo SVGs and locally served assets
+ims-backend/uploads/          Locally stored uploaded images (created at runtime)
+docs/                         API and demo documentation
+scripts/                      Local development process helper
+```
 
 ## Setup and run
 
-Requirements: Node.js 20 or newer, npm, and MongoDB 6+ (local or hosted).
+Requirements: Node.js 20 or newer, npm, and a reachable MongoDB instance.
 
-1. Start MongoDB and install backend dependencies:
+1. Install each app's dependencies:
 
    ```sh
    npm --prefix ims-backend install
-   cp ims-backend/.env.example ims-backend/.env
+   npm --prefix ims-frontend install
    ```
 
-2. Edit `ims-backend/.env`. Set a strong `JWT_SECRET`, your `MONGODB_URI`, and the frontend origin in `CLIENT_ORIGIN`. The example URI is `mongodb://127.0.0.1:27017/ims`.
-3. Install frontend dependencies and configure its API URL:
+2. Create local environment files:
 
    ```sh
-   npm --prefix ims-frontend install
+   cp ims-backend/.env.example ims-backend/.env
    cp ims-frontend/.env.example ims-frontend/.env
    ```
 
-   `VITE_API_URL` defaults to `http://localhost:5000/api`.
-4. Seed the Pokhara demo records:
+3. Edit `ims-backend/.env`: set `MONGODB_URI` to your database, a private random `JWT_SECRET`, `PORT=5055`, `CLIENT_ORIGIN=http://localhost:5180`, `GOOGLE_CLIENT_ID` to your Google OAuth web client ID, and `FIREBASE_PROJECT_ID` to your Firebase project ID. In `ims-frontend/.env`, set `VITE_API_URL=http://localhost:5055/api`, `VITE_GOOGLE_CLIENT_ID` to the same client ID, and the Firebase web app values `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN`, `VITE_FIREBASE_PROJECT_ID`, and `VITE_FIREBASE_APP_ID`. Add `http://localhost:5180` as an authorized JavaScript origin in Google Cloud; Google ID-token sign-in does not use a redirect URI or client secret. In Firebase Authentication, enable Email/Password sign-in, configure the email verification template, authorize your frontend domains, and keep the already-configured Phone sign-in and SMS region policy. Use Firebase test phone numbers/codes during local development.
+
+4. Seed the demo data and credentials:
 
    ```sh
-   npm run seed
+   npm --prefix ims-backend run seed
    ```
 
-5. Start both applications from the repository root:
+   The command prints the demo customer password and admin login path once. The development admin defaults to `admin@example.com` with password `Admin123!`; set `SEED_ADMIN_EMAIL` and `SEED_ADMIN_PASSWORD` in the backend environment to use different local credentials. Never use development defaults in production. Existing customer data can be cleaned manually with `npm --prefix ims-backend run migrate:b2c`; old products can be converted with `npm --prefix ims-backend run migrate:variants`. Neither migration runs during startup or seeding.
+
+5. Start both apps from the repository root:
 
    ```sh
    npm run dev
    ```
 
-   The frontend is served at `http://localhost:5173`, and the API at `http://localhost:5000`. Check `http://localhost:5000/api/health`. Stop both services with Ctrl+C.
+   The frontend is at `http://localhost:5180`; the API is at `http://localhost:5055`. Check API health at `http://localhost:5055/api/health`.
 
-Build the frontend with `npm run build`. With MongoDB, the seeded database, and the API running, run the API end-to-end test with `npm test`.
+Run backend tests with `npm test` from `ims-backend/`, build the frontend with `npm run build` from `ims-frontend/`, and check dependencies with `npm audit` from each app.
 
-## Environment variables
+## Roles and pages
 
-| Variable | App | Purpose |
-|---|---|---|
-| `MONGODB_URI` | Backend | Required MongoDB connection string; there is no code fallback. |
-| `JWT_SECRET` | Backend | Required signing secret; at least 32 characters and not the example placeholder. |
-| `JWT_EXPIRES_IN` | Backend | Token lifetime, default `7d`. |
-| `PORT` | Backend | API port, default `5000`. |
-| `CLIENT_ORIGIN` | Backend | Allowed browser origin(s), comma-separated; default `http://localhost:5173`. |
-| `UPLOAD_DIR` | Backend | Local image storage directory, default `uploads`. |
-| `ALLOW_MOCK_PAYMENTS` | Backend | Development-only mock checkout toggle; mock payment confirmation is always disabled in production. |
-| `TRUST_PROXY` | Backend | Express proxy trust setting, default `false`; configure only for a trusted reverse proxy. |
-| `SEED_ADMIN_NAME` | Backend seed | Initial administrator name. |
-| `SEED_ADMIN_EMAIL` | Backend seed | Initial administrator email, default `admin@example.com`. |
-| `SEED_ADMIN_PASSWORD` | Backend seed | Initial administrator password, default `Admin123!` for development only. |
-| `SEED_DEMO_PASSWORD` | Backend seed | Optional shared supplier/customer demo password; otherwise a random password is generated and printed once per seed run. |
-| `ALLOW_SEED` | Backend seed | Must be `true` to intentionally run the seed script in production. |
-| `VITE_API_URL` | Frontend | API base URL, default `http://localhost:5000/api`. |
+There are only two roles:
 
-## Demo logins
+- **Customer:** browse, register, manage an account, and place orders.
+- **Admin:** manage the store and fulfill orders. The admin sign-in page is `/admin/login` and is intentionally not linked from the public storefront. `/admin` requires an administrator session.
 
-- Development admin: `admin@example.com` / `Admin123!` (not accepted for production seeding)
-- Supplier accounts: `supplier1@nkg.store` through `supplier8@nkg.store`
-- Customer accounts include `aarav.gurung@example.com` and `sanjita.thapa@example.com`
+### Storefront pages
 
-The same generated or configured `SEED_DEMO_PASSWORD` is used for seeded suppliers and customers. The seed prints a random password when one is generated; rerunning the seed resets those demo account passwords. The demo admin credential is shown on the login screen only in Vite development mode. Production seeding requires an explicit admin password, rejects the public development default, and resets an existing admin's password to the configured production value. Never use development credentials or the example JWT secret in production.
+- Home
+- Product catalogue, category listings, search, brands, new items, and campaigns
+- Product details
+- Cart
+- Customer registration and sign-in
 
-## Features by role
+Guests can browse the full public catalogue and see selling prices, campaign prices, specifications, tags, and coarse availability. Customers must sign in to complete checkout and use account actions; adding items to a cart does not place an order. Cost prices, exact stock counts, and inactive products remain private to guests.
 
-- **Admin:** dashboard and reorder alerts; product/category CRUD and image upload; product comparison; inventory adjustments/history; customer and supplier management; customer orders and printable invoices; supplier purchase requests and receiving; payment/delivery administration; sales, purchases, sales-vs-purchases, customer, inventory and top-product reports with CSV export; feedback moderation and per-product price/delivery rating averages; business details, hours and notification settings.
-- **Customer:** browse/filter products, compare products, add in-stock or pre-order items to cart subject to minimum order quantities, checkout with COD or mock online payment, view/track orders and print invoices, and submit feedback after delivery.
-- **Supplier:** view assigned products and relevant sales orders, view purchase requests sent by NK Gupta Stores, accept requests, and update their profile. Admins confirm receipt and stock updates.
+### Customer account pages
 
-## Known limitations
+- Profile and addresses
+- Wishlist and recently viewed
+- Orders and order tracking
+- Messages
+- Returns and product requests
+- Notifications
 
-- Online payment is a mock flow and does not connect to eSewa, Khalti, a bank, or a card processor.
-- Images are stored locally; production deployment should use managed object storage and backups.
-- JWTs are stored in browser localStorage; an XSS-safe, HttpOnly cookie session is not implemented.
+Customer account pages include Profile, Addresses, Wishlist, Recently viewed, Order history, Messages, Returns, Product requests, and Notifications. Order details include an invoice. Invoices and checkout totals are in NPR.
+The demo seed features four products from both brands in the catalog carousel. Admins can choose multiple featured products in **Admin → Settings**; the carousel advances automatically and can be navigated with its arrows. Select **No advertisement** to hide it.
+
+## Currency behavior
+
+NPR is the store's base and transaction currency. Customers can choose NPR, INR, or USD for display; the conversion rates are manually maintained by an administrator. Currency selection does not change order or invoice currency.
+
+## Security measures
+
+- Passwords are bcrypt-hashed; signed tokens use HS256.
+- Customer API access is scoped to the authenticated customer; admin endpoints enforce the admin role.
+- Requests are validated and unsafe query keys are rejected. Order prices and campaign discounts are calculated by the server; order requests accept product/variant IDs and quantities only. Each product variant is limited to 50 units per order line, and an order may contain at most 50 lines.
+- Public routes have a separate 1,000-request limit per 15 minutes, and successful public reads cache for 60 seconds; configurable general and write limits apply to other API requests.
+- Production responses suppress detailed errors, mock payments are disabled, and production seeding requires explicit safeguards.
+- The frontend keeps the JWT in `localStorage`; see the limitations below.
 
 ## Deploying
 
-- Set `NODE_ENV=production` explicitly for the backend. Production mode hides internal server errors and uses combined request logs; outside production, detailed errors and mock payments are enabled by default.
-- Mock payment confirmation is forcibly disabled in production; `ALLOW_MOCK_PAYMENTS=true` cannot enable it. Integrate and verify a payment provider server-side before accepting online payments in production.
-- Set `TRUST_PROXY` to the correct Express trust-proxy value only when running behind a trusted reverse proxy; use `false` when there is no proxy.
-- Set `API_RATE_LIMIT` and `API_WRITE_RATE_LIMIT` for the expected traffic and shared-IP usage. Defaults are 300 requests and 100 write requests per 15 minutes per IP.
-- Configure a strong `JWT_SECRET`, `MONGODB_URI`, and an exact `CLIENT_ORIGIN`. Only set `ALLOW_SEED=true` temporarily when intentionally seeding in production.
-- This MVP models one Pokhara stock location. Barcode/RFID, batch/expiry tracking, multiple warehouses, and demand forecasting are not implemented.
+Set `NODE_ENV=production` in the API environment. Review these variables before deployment:
+
+| Variable | Purpose |
+| --- | --- |
+| `NODE_ENV` | Set to `production` to disable mock payments and detailed errors. |
+| `ALLOW_MOCK_PAYMENTS` | Enables development mock-payment flows; production always disables them. |
+| `TRUST_PROXY` | Configure trusted reverse-proxy handling when deployed behind a proxy. |
+| `API_RATE_LIMIT` | General API request limit. |
+| `API_WRITE_RATE_LIMIT` | API write-request limit. |
+| `SEED_ADMIN_NAME`, `SEED_ADMIN_EMAIL`, `SEED_ADMIN_PASSWORD` | Seeded administrator details. Set a unique strong password in production. |
+| `SEED_DEMO_PASSWORD` | Shared password for demo customer accounts; generated randomly if unset. |
+| `ALLOW_SEED` | Must be `true` to intentionally run the seed in production. |
+
+Currency rates are manual and must be maintained by an administrator; they are not fetched from a live exchange-rate provider.
+
+## Known limitations
+
+- Payments are mock/demo flows; no external payment gateway processes a charge.
+- Currency rates are manually maintained and conversions are display-only.
+- JWTs are stored in browser `localStorage`.
+- Uploaded images are stored on the local filesystem; use durable object storage for a multi-instance deployment.

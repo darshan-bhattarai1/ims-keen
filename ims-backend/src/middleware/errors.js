@@ -20,7 +20,7 @@ function errorHandler(err, _req, res, _next) {
   }
   if (status === 500) {
     console.error(err);
-    if (process.env.NODE_ENV === 'production') message = 'Internal server error';
+    if (!['development', 'test'].includes(process.env.NODE_ENV)) message = 'Internal server error';
   }
   res.status(status).json({ message });
 }

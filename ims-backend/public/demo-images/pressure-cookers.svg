@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 360" role="img" aria-labelledby="title">
+  <title id="title">Pressure cooker illustration</title>
+  <rect width="480" height="360" rx="28" fill="#e8edf2"/>
+  <circle cx="240" cy="174" r="118" fill="#cbd6df"/>
+  <path d="M151 146h178l-14 112H165z" fill="#738596"/>
+  <path d="M139 140h202v20H139z" fill="#425365"/>
+  <path d="M184 126c15-24 97-24 112 0M204 114v-21h72v21" fill="none" stroke="#425365" stroke-width="12" stroke-linecap="round"/>
+  <path d="M151 178h-43M329 178h43" stroke="#425365" stroke-width="15" stroke-linecap="round"/>
+  <circle cx="240" cy="113" r="10" fill="#d88452"/>
+  <text x="240" y="310" text-anchor="middle" fill="#344355" font-family="Arial,sans-serif" font-size="20" font-weight="700">PRESSURE COOKERS</text>
+</svg>

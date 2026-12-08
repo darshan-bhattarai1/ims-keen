@@ -1,0 +1,824 @@
+import { useEffect, useRef, useState } from "react";
+import { Link, NavLink, Outlet, useLocation, useNavigate, useOutletContext, useParams, useSearchParams } from "react-router-dom";
+import { ArrowRight, ChevronLeft, ChevronRight, Flame, Heart, Search, Share2, ShoppingCart, Star, Store } from "lucide-react";
+import api, { messageOf } from "./api";
+import { useAuth } from "./auth";
+import { Button, EmptyState, Spinner, StatusBadge, Toast, money, useToast } from "./components";
+
+const apiOrigin = (import.meta.env.VITE_API_URL || "http://localhost:5055/api").replace(/\/api\/?$/, "");
+const imageOf = (item) => {
+  const image = item?.images?.[0] || item?.imageUrl || item?.image || "";
+  return image.startsWith("/") ? `${apiOrigin}${image}` : image;
+};
+const variantText = (variant) => {
+  const label = String(variant?.label || "").trim();
+  const attributes = Object.values(variant?.attributes || {}).filter((value) => value !== "" && value != null).map(String);
+  return [label, ...attributes.filter((value) => !label.toLowerCase().includes(value.toLowerCase()))].filter(Boolean).join(", ");
+};
+const cartItems = () => {
+  try { return JSON.parse(localStorage.getItem("ims-cart") || "[]"); } catch { return []; }
+};
+const saveCart = (items, animation) => {
+  localStorage.setItem("ims-cart", JSON.stringify(items));
+  window.dispatchEvent(new CustomEvent("ims:cart", { detail: animation }));
+};
+const formatPrice = (value, currency, rates) => {
+  const amount = Number(value || 0) * Number(rates?.[currency] || 1);
+  return currency === "NPR"
+    ? `NPR ${amount.toLocaleString("en-NP", { maximumFractionDigits: 2 })}`
+    : new Intl.NumberFormat(undefined, { style: "currency", currency, maximumFractionDigits: 2 }).format(amount);
+};
+
+function RatingStars({ value, label = "Rating" }) {
+  const rating = Math.max(0, Math.min(5, Math.round(Number(value || 0))));
+  return <span className="store-rating-stars" role="img" aria-label={`${rating} out of 5 ${label.toLowerCase()} stars`}>
+    {Array.from({ length: 5 }, (_, index) => <Star key={index} size={14} fill={index < rating ? "currentColor" : "none"} aria-hidden="true"/>)}
+  </span>;
+}
+
+function ProductRating({ product }) {
+  const average = Number(product.reviews?.averageRating ?? product.averageRating ?? product.rating ?? 0);
+  const count = Number(product.reviews?.count ?? product.reviewCount ?? 0);
+  if (count < 1) return <span className="store-product-rating-empty"><Star size={12} aria-hidden="true"/>No reviews yet</span>;
+  return <span className="store-product-rating">
+    <RatingStars value={average} label="average customer rating"/>
+    <b>{average.toFixed(1)}</b><small>({count})</small>
+  </span>;
+}
+
+async function shareProductLink(product) {
+  const url = new URL(`/products/${product.id}`, window.location.origin).href;
+  if (navigator.share) {
+    await navigator.share({ title: product.name, text: product.shortDescription || product.description || "", url });
+    return "shared";
+  }
+  if (navigator.clipboard?.writeText) {
+    await navigator.clipboard.writeText(url);
+    return "copied";
+  }
+  throw new Error("Sharing or copying a product link is not supported in this browser.");
+}
+
+function displaySpecValue(value) {
+  if (Array.isArray(value)) return value.join(", ");
+  if (value && typeof value === "object") return Object.entries(value).filter(([, entry]) => entry !== "" && entry != null).map(([key, entry]) => `${key}: ${Array.isArray(entry) ? entry.join(", ") : entry}`).join(", ");
+  return String(value ?? "");
+}
+
+function ProductCard({ product, currency, rates }) {
+  const { user } = useAuth();
+  const { wishlistIds, wishlistReady, toggleWishlist } = useStoreContext();
+  const navigate = useNavigate();
+  const { toast, notify, dismiss } = useToast();
+  const [added, setAdded] = useState(false);
+  const [favoriteBusy, setFavoriteBusy] = useState(false);
+  const addedTimer = useRef(null);
+  const isFavorited = wishlistIds.has(String(product.id));
+  useEffect(() => () => window.clearTimeout(addedTimer.current), []);
+  function add(event) {
+    event.preventDefault();
+    const variant = product.variants?.[0];
+    const stockLabel = variant?.stockLabel || product.stockLabel;
+    if (stockLabel === "out of stock" && product.availabilityStatus !== "pre-order") {
+      notify("This product is currently unavailable", "error");
+      return;
+    }
+    const cart = cartItems();
+    const variantId = variant?.id || variant?._id;
+    const index = cart.findIndex((item) => String(item.productId || item.id || item._id) === String(product.id) && String(item.variantId || "") === String(variantId || ""));
+    if (index >= 0) {
+      if (cart[index].quantity >= 50) {
+        notify("You can add up to 50 of this product variant", "error");
+        return;
+      }
+      cart[index].quantity += 1;
+    }
+    else cart.push({
+      ...product,
+      ...(variant || {}),
+      productId: product.id,
+      variantId,
+      variantLabel: variantText(variant),
+      variantAttributes: variant?.attributes || {},
+      price: variant?.price ?? product.sellingPrice,
+      sellingPrice: variant?.price ?? product.sellingPrice,
+      stockLabel,
+      quantity: 1,
+    });
+    saveCart(cart, { source: event.currentTarget, image: variant?.image || imageOf(product) });
+    setAdded(true);
+    window.clearTimeout(addedTimer.current);
+    addedTimer.current = window.setTimeout(() => setAdded(false), 2500);
+  }
+  async function toggleFavorite() {
+    if (!user) {
+      navigate("/login", { state: { from: `${window.location.pathname}${window.location.search}` } });
+      return;
+    }
+    if (user.role !== "customer") {
+      notify("Favorites are available to customer accounts", "error");
+      return;
+    }
+    setFavoriteBusy(true);
+    try {
+      const saved = await toggleWishlist(product.id);
+      if (saved !== null) notify(saved ? "Added to your favorites" : "Removed from your favorites", "success");
+    } catch (reason) {
+      notify(messageOf(reason), "error");
+    } finally {
+      setFavoriteBusy(false);
+    }
+  }
+  async function share() {
+    try {
+      const result = await shareProductLink(product);
+      if (result === "copied") notify("Product link copied", "success");
+    } catch (reason) {
+      if (reason?.name !== "AbortError") notify(messageOf(reason), "error");
+    }
+  }
+  return <article className="store-product">
+    <Link to={`/products/${product.id}`} className="store-product-image">
+      {imageOf(product) ? <img src={imageOf(product)} alt={product.name} loading="lazy"/> : <Flame size={38}/>}
+    </Link>
+    <div className="store-product-quick-actions">
+      <button type="button" className={`store-product-icon-action${isFavorited ? " is-favorited" : ""}`} onClick={toggleFavorite} disabled={favoriteBusy || (user?.role === "customer" && !wishlistReady)} aria-label={isFavorited ? `Remove ${product.name} from favorites` : `Add ${product.name} to favorites`} aria-pressed={isFavorited}>
+        <Heart size={16} fill={isFavorited ? "currentColor" : "none"} aria-hidden="true"/>
+      </button>
+      <button type="button" className="store-product-icon-action" onClick={share} aria-label={`Share ${product.name}`}>
+        <Share2 size={16} aria-hidden="true"/>
+      </button>
+    </div>
+    <div className="store-product-body">
+      <div className="store-product-brand">{product.brand || "NK Gupta Stores"} <span>·</span> {product.category?.name || "Kitchenware"}</div>
+      <Link to={`/products/${product.id}`} className="store-product-title">{product.name}</Link>
+      <ProductRating product={product}/>
+      <div className="store-price-row"><strong>{formatPrice(product.sellingPrice, currency, rates)}</strong>{product.discountPercent > 0 && <span className="store-discount">{product.discountPercent}% off</span>}</div>
+      <div className="store-product-bottom"><StatusBadge value={product.availabilityStatus === "pre-order" ? "pre-order" : product.stockLabel}/><Button onClick={add}>Add to cart</Button></div>
+      <small className={`store-add-confirmation${added ? " is-visible" : ""}`} role="status" aria-live="polite">{added ? "Added to cart" : ""}</small>
+    </div>
+    <Toast toast={toast} dismiss={dismiss}/>
+  </article>;
+}
+
+export function StoreLayout() {
+  const { user } = useAuth();
+  const navigate = useNavigate();
+  const location = useLocation();
+  const [currency, setCurrency] = useState(user?.currencyPreference || localStorage.getItem("ims-currency") || "NPR");
+  const [rates, setRates] = useState({ NPR: 1, INR: 0.625, USD: 0.0071 });
+  const [advertisements, setAdvertisements] = useState([]);
+  const [query, setQuery] = useState("");
+  const [count, setCount] = useState(() => cartItems().reduce((sum, item) => sum + Number(item.quantity || 0), 0));
+  const [wishlistIds, setWishlistIds] = useState(() => new Set());
+  const [wishlistReady, setWishlistReady] = useState(false);
+  const [error, setError] = useState("");
+  const cartDock = useRef(null);
+  const search = new URLSearchParams(location.search).get("search") || "";
+  useEffect(() => setQuery(search), [search]);
+  useEffect(() => {
+    let active = true;
+    if (user?.role !== "customer") {
+      setWishlistIds(new Set());
+      setWishlistReady(true);
+      return () => { active = false; };
+    }
+    setWishlistReady(false);
+    api.get("/account/wishlist").then(({ data }) => {
+      if (!active) return;
+      const rows = data?.data?.data || data?.data || [];
+      setWishlistIds(new Set((Array.isArray(rows) ? rows : []).map((item) => String(item.id || item._id))));
+    }).catch((reason) => {
+      if (active) setError(messageOf(reason));
+    }).finally(() => {
+      if (active) setWishlistReady(true);
+    });
+    return () => { active = false; };
+  }, [user?.id, user?._id, user?.role]);
+  useEffect(() => {
+    api.get("/public/currency").then(({ data }) => {
+      setRates(data.data || data);
+      setAdvertisements(data.advertisements || (data.advertisement ? [data.advertisement] : []));
+    }).catch((reason) => setError(messageOf(reason)));
+    const update = (event) => {
+      setCount(cartItems().reduce((sum, item) => sum + Number(item.quantity || 0), 0));
+      const { source, image } = event.detail || {};
+      const target = cartDock.current;
+      if (!source || !target || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+      const sourceRect = source.getBoundingClientRect();
+      const targetRect = target.getBoundingClientRect();
+      const size = 44;
+      const startX = sourceRect.left + sourceRect.width / 2 - size / 2;
+      const startY = sourceRect.top + sourceRect.height / 2 - size / 2;
+      const deltaX = targetRect.left + targetRect.width / 2 - (startX + size / 2);
+      const deltaY = targetRect.top + targetRect.height / 2 - (startY + size / 2);
+      const flyer = document.createElement("div");
+      flyer.className = "store-cart-flight";
+      flyer.style.left = `${startX}px`;
+      flyer.style.top = `${startY}px`;
+      if (image) {
+        const thumbnail = document.createElement("img");
+        thumbnail.src = image;
+        thumbnail.alt = "";
+        flyer.append(thumbnail);
+      } else {
+        flyer.textContent = "NK";
+      }
+      document.body.append(flyer);
+      const animation = flyer.animate([
+        { transform: "translate(0, 0) scale(1)", opacity: 1 },
+        { transform: `translate(${deltaX}px, ${deltaY}px) scale(.25)`, opacity: 0.25 }
+      ], { duration: 650, easing: "cubic-bezier(.2,.75,.3,1)" });
+      animation.onfinish = () => flyer.remove();
+      animation.oncancel = () => flyer.remove();
+    };
+    window.addEventListener("ims:cart", update);
+    return () => window.removeEventListener("ims:cart", update);
+  }, []);
+  function changeCurrency(value) {
+    setCurrency(value);
+    localStorage.setItem("ims-currency", value);
+    if (user?.role === "customer") api.put("/account/settings/currency", { currencyPreference: value }).catch((reason) => setError(messageOf(reason)));
+  }
+  async function toggleWishlist(productId) {
+    if (!user) {
+      navigate("/login", { state: { from: `${location.pathname}${location.search}` } });
+      return null;
+    }
+    if (user.role !== "customer") throw new Error("Favorites are available to customer accounts");
+    const id = String(productId);
+    const wasSaved = wishlistIds.has(id);
+    setWishlistIds((current) => {
+      const next = new Set(current);
+      if (wasSaved) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+    try {
+      if (wasSaved) await api.delete(`/account/wishlist/${id}`);
+      else await api.post("/account/wishlist", { productId: id });
+      return !wasSaved;
+    } catch (reason) {
+      setWishlistIds((current) => {
+        const next = new Set(current);
+        if (wasSaved) next.add(id);
+        else next.delete(id);
+        return next;
+      });
+      throw reason;
+    }
+  }
+  const storeContext = {
+    currency,
+    rates,
+    setCurrency: changeCurrency,
+    advertisements,
+    wishlistIds,
+    wishlistReady,
+    toggleWishlist,
+  };
+  return <div className="store-shell">
+    <header className="store-header">
+      <Link to="/products" className="store-logo" aria-label="NK Gupta Stores products"><span className="store-logo-mark">NK</span><span><b>NK Gupta Stores</b><small>Kitchenware · Pokhara, Nepal</small></span></Link>
+      <div className="store-search-column">
+        <form className="store-search" onSubmit={(event) => { event.preventDefault(); navigate(`/products?search=${encodeURIComponent(query.trim())}`); }}>
+          <Search size={17}/><input aria-label="Search products" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search products, brands and categories"/><button type="submit">Search</button>
+        </form>
+      </div>
+      <div className="store-header-actions">
+        <label className="currency-select"><span className="sr-only">Currency</span><select aria-label="Currency" value={currency} onChange={(event) => changeCurrency(event.target.value)}><option value="NPR">NPR</option><option value="INR">INR</option><option value="USD">USD</option></select></label>
+        <Link to="/cart" className="store-cart"><ShoppingCart size={18}/><span>Cart</span><b>{count}</b></Link>
+        {user ? <Link to={user.role === "admin" ? "/admin" : "/account"} className="store-account">{user.role === "admin" ? "Admin" : "My account"}</Link> : <div className="store-auth-links"><Link to="/login">Sign in</Link><Link to="/register">Create account</Link></div>}
+      </div>
+    </header>
+    <Link
+      ref={cartDock}
+      to="/cart"
+      className={`store-floating-cart${count > 0 && location.pathname !== "/cart" ? " is-visible" : ""}`}
+      aria-label={`View cart, ${count} ${count === 1 ? "item" : "items"}`}
+      aria-hidden={count === 0 || location.pathname === "/cart"}
+      tabIndex={count === 0 || location.pathname === "/cart" ? -1 : 0}
+    >
+      <ShoppingCart size={20} aria-hidden="true"/>
+      <span>Cart</span>
+      <b aria-live="polite">{count}</b>
+    </Link>
+    <nav className="store-nav" aria-label="Store navigation">
+      <div className="store-nav-links">
+        <NavLink to="/products">All products</NavLink><NavLink to="/home">Home</NavLink><NavLink to="/campaigns">Offers</NavLink><NavLink to="/my-orders">Order history</NavLink>
+      </div>
+      <NavLink to="/about" className={({ isActive }) => `store-nav-about${isActive ? " active" : ""}`}>About NK Gupta Stores</NavLink>
+    </nav>
+    {error && <div className="store-error" role="status">{error}</div>}
+    <main className="store-main"><Outlet context={storeContext}/></main>
+    <footer className="store-footer">
+      <div className="store-footer-main">
+        <section className="store-footer-brand">
+          <div className="store-footer-brand-lockup"><span className="store-logo-mark">NK</span><span><b>NK Gupta Stores</b><small>Kitchenware · Pokhara, Nepal</small></span></div>
+          <p>Genuine kitchen essentials from NK Gold and Action Flame, with convenient delivery in Pokhara, easy returns and secure checkout.</p>
+          <Link className="store-footer-cta" to="/products">Explore products <ArrowRight size={15}/></Link>
+        </section>
+        <nav className="store-footer-column" aria-label="Shop categories">
+          <h2>Shop categories</h2>
+          <Link to="/products?category=cookware">Cookware</Link>
+          <Link to="/products?category=gas-stoves">Gas stoves</Link>
+          <Link to="/products?category=kitchen-sets">Kitchen sets</Link>
+          <Link to="/products?category=kitchen-tools">Kitchen tools</Link>
+          <Link to="/products?category=pressure-cookers">Pressure cookers</Link>
+          <Link to="/products?category=stainless-steel">Stainless steel</Link>
+        </nav>
+        <nav className="store-footer-column" aria-label="Customer support">
+          <h2>Support center</h2>
+          <Link to="/my-orders">Order history</Link>
+          <Link to="/account?tab=returns">Returns &amp; refunds</Link>
+          <Link to="/about">FAQs</Link>
+          <Link to="/account?tab=messages">Message our team</Link>
+        </nav>
+        <section className="store-footer-contact">
+          <h2>Contact us</h2>
+          <p>Customer service</p>
+          <Link to="/account?tab=messages">Contact the store team <ArrowRight size={14}/></Link>
+          <p>Based in</p>
+          <b>Pokhara, Nepal</b>
+          <div className="store-footer-contact-details">
+            <div><span>Hours</span><b>Sun–Fri, 09:00–18:00</b></div>
+            <div><span>Support</span><b>Message us in your account</b></div>
+          </div>
+          <div className="store-footer-socials" aria-label="Social media profiles">
+            <span className="store-footer-social-label">Follow NK Gupta Stores</span>
+            <div>
+              <span className="store-footer-social-icon facebook" role="img" aria-label="Facebook"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13.7 21v-8h2.7l.4-3h-3.1V8.1c0-.9.3-1.6 1.6-1.6h1.6V3.8c-.3 0-1.3-.1-2.5-.1-2.5 0-4.2 1.5-4.2 4.2V10H7.4v3h2.8v8z"/></svg></span>
+              <span className="store-footer-social-icon instagram" role="img" aria-label="Instagram"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.2" y="3.2" width="17.6" height="17.6" rx="5" fill="none" stroke="currentColor" strokeWidth="2"/><circle cx="12" cy="12" r="4.1" fill="none" stroke="currentColor" strokeWidth="2"/><circle cx="17.6" cy="6.7" r="1.2" fill="currentColor"/></svg></span>
+              <span className="store-footer-social-icon tiktok" role="img" aria-label="TikTok"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15.4 4v10.2a4.8 4.8 0 1 1-4-4.7" fill="none" stroke="#25f4ee" strokeWidth="2.7" strokeLinecap="round" strokeLinejoin="round"/><path d="M16.7 4.2c.5 2.1 1.8 3.4 3.6 3.8" fill="none" stroke="#fe2c55" strokeWidth="3" strokeLinecap="round"/><path d="M16.1 3.5v10.1a4.8 4.8 0 1 1-4-4.7" fill="none" stroke="#fff" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/><path d="M16.7 4.2c.5 2.1 1.8 3.4 3.6 3.8" fill="none" stroke="#fff" strokeWidth="2" strokeLinecap="round"/></svg></span>
+              <span className="store-footer-social-icon youtube" role="img" aria-label="YouTube"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6.5 8 5.5-8 5.5z" fill="#fff"/></svg></span>
+            </div>
+          </div>
+        </section>
+      </div>
+      <div className="store-footer-bottom">
+        <span>© {new Date().getFullYear()} NK Gupta Stores · Kitchen essentials for every home</span>
+        <div><Link to="/about">About &amp; FAQs</Link><Link to="/my-orders">Order history</Link></div>
+      </div>
+    </footer>
+  </div>;
+}
+
+function useStoreContext() {
+  return useOutletContext() || { currency: "NPR", rates: { NPR: 1 }, wishlistIds: new Set(), wishlistReady: true, toggleWishlist: async () => null };
+}
+
+export function StoreHome() {
+  const { currency, rates } = useStoreContext();
+  const [data, setData] = useState(null);
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(true);
+  useEffect(() => {
+    Promise.all([
+      api.get("/public/products", { params: { limit: 8, sort: "newest" } }),
+      api.get("/public/categories"),
+      api.get("/public/campaigns"),
+      api.get("/public/top-sales", { params: { limit: 4 } }),
+    ]).then(([products, categories, campaigns, topSales]) => setData({
+      products: products.data.data || [],
+      categories: categories.data.data || [],
+      campaigns: campaigns.data.data || [],
+      topSales: topSales.data.data || [],
+      testimonials: [...(products.data.data || []), ...(topSales.data.data || [])]
+        .flatMap((product) => product.reviews || [])
+        .filter((review, index, reviews) => review.comment && reviews.findIndex((item) => item.comment === review.comment) === index),
+    })).catch((reason) => setError(messageOf(reason))).finally(() => setLoading(false));
+  }, []);
+  const featured = data?.products?.[0];
+  if (loading) return <Spinner label="Loading the store..."/>;
+  if (error) return <section className="store-section"><EmptyState title="Storefront is unavailable" text={error}/></section>;
+  return <div className="store-home-page">
+    <section className="store-hero">
+      <div className="store-hero-copy"><span className="store-eyebrow">MADE FOR EVERYDAY COOKING</span><h1>Kitchen essentials for the heart of your home.</h1><p>Discover genuine cookware and kitchenware from NK Gold and Action Flame, with delivery across Pokhara and secure checkout.</p><div className="store-hero-actions"><Link to="/products" className="store-primary-link">Shop all products <ArrowRight size={17}/></Link></div><div className="store-proof"><span><b>2</b> trusted brands</span><span><b>Pokhara</b> local delivery</span><span><b>NPR</b> clear prices</span></div></div>
+      <div className="store-hero-art">{featured && imageOf(featured) ? <img src={imageOf(featured)} alt={featured.name}/> : <div className="store-hero-placeholder"><Store size={82}/><span>Kitchen essentials</span></div>}<div className="store-hero-float"><small>FEATURED</small><b>{featured?.name || "Kitchenware for your home"}</b>{featured && <span>{formatPrice(featured.sellingPrice, currency, rates)}</span>}</div></div>
+    </section>
+    <section className="store-section store-category-section"><div className="store-section-heading"><div><span className="store-eyebrow">EXPLORE THE RANGE</span><h2>Shop by category</h2></div><Link to="/products">View all <ArrowRight size={15}/></Link></div><div className="store-categories">{data.categories.map((category) => <Link key={category.id} to={`/products?category=${encodeURIComponent(category.slug)}`} className="store-category"><span>{category.name.slice(0, 1)}</span><b>{category.name}</b></Link>)}</div></section>
+    {data.campaigns.length > 0 && <section className="store-section"><div className="store-section-heading"><div><span className="store-eyebrow">LIMITED-TIME OFFERS</span><h2>Current offers</h2></div><Link to="/campaigns">All offers <ArrowRight size={15}/></Link></div><div className="store-campaigns">{data.campaigns.slice(0, 2).map((campaign) => <Link to="/campaigns" className="store-campaign" key={campaign.id}>{campaign.bannerImage && <img src={campaign.bannerImage.startsWith("/") ? `${apiOrigin}${campaign.bannerImage}` : campaign.bannerImage} alt=""/>}<div><small>STORE OFFER</small><h3>{campaign.title}</h3>{campaign.percentDiscount > 0 && <b>Save {campaign.percentDiscount}% on selected products</b>}</div></Link>)}</div></section>}
+    <ProductShelf title="Recently added" eyebrow="NEW IN STORE" products={data.products} currency={currency} rates={rates}/>
+    <ProductShelf title="Top sellers" eyebrow="CUSTOMER FAVOURITES" products={data.topSales} currency={currency} rates={rates}/>
+    <section className="store-brand-banners"><Link to="/brands/nk-gold"><span className="store-eyebrow">TRUSTED QUALITY</span><h2>NK Gold</h2><p>Reliable kitchen essentials with a golden standard of quality.</p><b>Shop NK Gold <ArrowRight size={15}/></b></Link><Link to="/brands/action-flame"><span className="store-eyebrow">MADE FOR EVERYDAY</span><h2>Action Flame</h2><p>Practical cookware made for everyday performance.</p><b>Shop Action Flame <ArrowRight size={15}/></b></Link></section>
+    <section className="store-section store-trust-section"><div className="store-section-heading"><div><span className="store-eyebrow">THE NK GUPTA PROMISE</span><h2>Why shop with us</h2></div></div><div className="store-trust-grid"><article><b>Genuine products</b><p>Quality kitchenware from NK Gold and Action Flame.</p></article><article><b>Pokhara delivery</b><p>Local delivery arranged by our store team.</p></article><article><b>Easy returns</b><p>Get help from our team if something is not right.</p></article><article><b>Secure checkout</b><p>Your order details are handled with care.</p></article></div></section>
+    {data.testimonials.length > 0 && <section className="store-section store-testimonials"><div className="store-section-heading"><div><span className="store-eyebrow">CUSTOMER EXPERIENCES</span><h2>Kind words from our customers</h2></div></div><div className="store-testimonial-grid">{data.testimonials.slice(0, 3).map((review, index) => <article key={`${review.createdAt || ""}-${index}`}><RatingStars value={review.rating || 5}/><p>“{review.comment}”</p><b>NK Gupta Stores customer</b></article>)}</div></section>}
+  </div>;
+}
+
+export function StoreAbout() {
+  const [openFaqs, setOpenFaqs] = useState(() => new Set());
+  const faqs = [
+    ["What is NK Gupta Stores?", "NK Gupta Stores is a Pokhara-based kitchenware store serving customers across Nepal."],
+    ["Which brands can I find here?", "The store features NK Gold kitchen essentials and Action Flame products for everyday use."],
+    ["What product categories are available?", "Browse cookware, gas stoves, kitchen sets, kitchen tools, pressure cookers, and stainless steel products."],
+    ["Are prices visible before I sign in?", "Yes. Product prices and active campaign offers are shown to everyone."],
+    ["How do I place an order?", "Browse All products, add items to your cart, and continue through checkout. The checkout page shows the payment options currently available."],
+    ["How can I view my order history or contact the store?", "Sign in and open Order history to review your orders and delivery status. You can also use your customer account tools for messages or return requests."],
+    ["Are INR and USD prices live exchange rates?", "No. NPR is the base currency, and INR/USD display values use manually managed rates rather than live exchange rates."],
+  ];
+  function toggleFaq(index) {
+    setOpenFaqs((current) => {
+      const next = new Set(current);
+      if (next.has(index)) next.delete(index);
+      else next.add(index);
+      return next;
+    });
+  }
+  return <div className="store-about-page">
+    <div className="store-breadcrumb"><Link to="/home">Home</Link><span>/</span><b>About NK Gupta Stores</b></div>
+    <section className="store-about-hero">
+      <div>
+        <span className="store-eyebrow">ABOUT NK GUPTA STORES</span>
+        <h1>Kitchen essentials, rooted in Pokhara.</h1>
+        <p>NK Gupta Stores brings practical kitchen essentials to homes across Nepal, with a product range from NK Gold and Action Flame.</p>
+        <div className="store-about-actions">
+          <Link to="/products" className="store-primary-link">Browse all products <ArrowRight size={16}/></Link>
+          <Link to="/my-orders" className="store-text-link">Order history</Link>
+        </div>
+      </div>
+      <div className="store-about-stats">
+        <div><strong>Pokhara</strong><span>Our home base</span></div>
+        <div><strong>2</strong><span>trusted brands</span></div>
+        <div><strong>NPR</strong><span>base currency</span></div>
+      </div>
+    </section>
+
+    <section className="store-about-faq" aria-labelledby="store-about-faq-title">
+      <div className="store-about-faq-heading">
+        <span className="store-eyebrow">FAQ</span>
+        <h2 id="store-about-faq-title">Frequently asked questions</h2>
+        <p>Quick answers about our store, products, ordering, and prices.</p>
+      </div>
+      <div className="store-about-faq-list">
+        {faqs.map(([question, answer], index) => {
+          const isOpen = openFaqs.has(index);
+          const answerId = `store-about-faq-answer-${index}`;
+          return <article className={`store-about-faq-item${isOpen ? " open" : ""}`} key={question}>
+            <button type="button" className="store-about-faq-question" aria-expanded={isOpen} aria-controls={answerId} onClick={() => toggleFaq(index)}>
+              <span>{question}</span><span className="store-about-faq-icon" aria-hidden="true">{isOpen ? "−" : "+"}</span>
+            </button>
+            <div id={answerId} className={`store-about-faq-answer${isOpen ? " open" : ""}`} aria-hidden={!isOpen}>
+              <div className="store-about-faq-answer-inner"><p>{answer}</p></div>
+            </div>
+          </article>;
+        })}
+      </div>
+    </section>
+  </div>;
+}
+
+function ProductShelf({ title, eyebrow, products, currency, rates }) {
+  return <section className="store-section"><div className="store-section-heading"><div><span className="store-eyebrow">{eyebrow}</span><h2>{title}</h2></div><Link to="/products">Browse products <ArrowRight size={15}/></Link></div>{products.length ? <div className="store-products-grid">{products.slice(0, 4).map((product) => <ProductCard key={product.id} product={product} currency={currency} rates={rates}/>)}</div> : <EmptyState title="Products will appear here" text="Check back soon for new products."/>}</section>;
+}
+
+export function StoreCatalog() {
+  const { currency, rates, advertisements } = useStoreContext();
+  const routeParams = useParams();
+  const location = useLocation();
+  const navigate = useNavigate();
+  const [params, setParams] = useSearchParams();
+  const search = params.get("search") || "";
+  const category = params.get("category") || "";
+  const routeBrand = routeParams.brand === "nk-gold" ? "NK Gold" : routeParams.brand === "action-flame" ? "Action Flame" : "";
+  const brand = params.get("brand") || routeBrand;
+  const collection = params.get("collection") || routeParams.collection || (location.pathname === "/collections/new" ? "new" : location.pathname === "/collections/top-sales" ? "top-sales" : "");
+  const [products, setProducts] = useState([]);
+  const [categories, setCategories] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [activeAdvertisement, setActiveAdvertisement] = useState(0);
+  const advertisementListRef = useRef(null);
+  const page = Number(params.get("page") || 1);
+  const selectedCategoryName = categories.find((item) => item.slug === category)?.name || "All categories";
+  useEffect(() => {
+    setLoading(true); setError("");
+    const endpoint = collection === "new" ? "/public/new" : collection === "top-sales" ? "/public/top-sales" : "/public/products";
+    const query = { search: search || undefined, category: category || undefined, brand: brand || undefined, page, limit: 100 };
+    api.get(endpoint, { params: query }).then(({ data }) => setProducts(data.data || [])).catch((reason) => setError(messageOf(reason))).finally(() => setLoading(false));
+  }, [search, category, brand, collection, page]);
+  useEffect(() => { api.get("/public/categories").then(({ data }) => setCategories(data.data || [])).catch((reason) => setError(messageOf(reason))); }, []);
+  useEffect(() => {
+    setActiveAdvertisement(0);
+    advertisementListRef.current?.scrollTo({ left: 0 });
+    if (advertisements.length < 2 || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return undefined;
+    const timer = window.setInterval(() => {
+      const list = advertisementListRef.current;
+      if (!list || !list.clientWidth) return;
+      const current = Math.round(list.scrollLeft / list.clientWidth);
+      const next = (current + 1) % advertisements.length;
+      list.scrollTo({ left: next * list.clientWidth, behavior: "smooth" });
+      setActiveAdvertisement(next);
+    }, 5000);
+    return () => window.clearInterval(timer);
+  }, [advertisements.length]);
+  const heading = collection === "new" ? "New arrivals" : collection === "top-sales" ? "Top sellers" : brand ? brand.replace("-", " ") : "All products";
+  function update(key, value) {
+    const next = new URLSearchParams(params);
+    if (value) next.set(key, value); else next.delete(key);
+    next.delete("page");
+    setParams(next);
+  }
+  function toggleBrand(selectedBrand, checked) {
+    const selected = new Set(brand ? [brand] : ["NK Gold", "Action Flame"]);
+    if (checked) selected.add(selectedBrand);
+    else selected.delete(selectedBrand);
+    const next = new URLSearchParams(params);
+    if (selected.size === 1) next.set("brand", [...selected][0]);
+    else next.delete("brand");
+    next.delete("page");
+    if (routeBrand && selected.size !== 1) navigate(`/products${next.size ? `?${next}` : ""}`);
+    else setParams(next);
+  }
+  function updateCollection(selectedCollection) {
+    const next = new URLSearchParams(params);
+    if (selectedCollection) next.set("collection", selectedCollection);
+    else next.delete("collection");
+    next.delete("page");
+    if (routeBrand) {
+      next.delete("brand");
+      navigate(`/products${next.size ? `?${next}` : ""}`);
+    } else {
+      setParams(next);
+    }
+  }
+  function moveAdvertisement(direction) {
+    const list = advertisementListRef.current;
+    if (!list || advertisements.length < 2 || !list.clientWidth) return;
+    const current = Math.round(list.scrollLeft / list.clientWidth);
+    const next = (current + direction + advertisements.length) % advertisements.length;
+    list.scrollTo({ left: next * list.clientWidth, behavior: "smooth" });
+    setActiveAdvertisement(next);
+  }
+  const brandOptions = ["NK Gold", "Action Flame"];
+  return <div className="store-catalog-page">
+    <div className="store-breadcrumb"><Link to="/home">Home</Link><span>/</span><b>{heading}</b></div>
+    <section className="store-catalog-top">
+      <div className="store-catalog-intro">
+        <div className="store-catalog-heading"><span className="store-eyebrow">KITCHEN ESSENTIALS</span><h1>{heading}</h1><p>Browse our collection and find the right products for your home.</p></div>
+        <div className="store-catalog-filter-row" aria-label="Product filters">
+          <fieldset className="store-catalog-filter-group">
+            <legend>Browse</legend>
+            <div className="store-browse-filter-options">{[["", "All products"], ["new", "New arrivals"], ["top-sales", "Top sellers"]].map(([value, label]) => <label key={label}><input type="checkbox" checked={(collection || "") === value} onChange={(event) => updateCollection(event.target.checked ? value : "")}/><span>{label}</span></label>)}</div>
+          </fieldset>
+          <fieldset className="store-catalog-filter-group">
+            <legend>Brands</legend>
+            <div className="store-brand-filter-options">{brandOptions.map((option) => <label key={option}><input type="checkbox" checked={!brand || brand === option} onChange={(event) => toggleBrand(option, event.target.checked)}/><span>{option}</span></label>)}</div>
+          </fieldset>
+          <details className="store-catalog-category-dropdown">
+            <summary>Categories <span>{selectedCategoryName}</span></summary>
+            <div className="store-catalog-category-options">
+              <label><input type="checkbox" checked={!category} onChange={(event) => { if (event.target.checked) update("category", ""); }}/><span>All categories</span></label>
+              {categories.map((item) => <label key={item.id}><input type="checkbox" checked={category === item.slug} onChange={(event) => update("category", event.target.checked ? item.slug : "")}/><span>{item.name}</span></label>)}
+            </div>
+          </details>
+        </div>
+      </div>
+      {advertisements.length > 0 && <section className="store-catalog-ad-panel" aria-label="Featured products">
+        {advertisements.length > 1 && <div className="store-catalog-ad-controls">
+            <span>{activeAdvertisement + 1} / {advertisements.length}</span>
+            <button type="button" aria-label="Previous featured product" onClick={() => moveAdvertisement(-1)}><ChevronLeft size={16}/></button>
+            <button type="button" aria-label="Next featured product" onClick={() => moveAdvertisement(1)}><ChevronRight size={16}/></button>
+        </div>}
+        <div className="store-catalog-ad-list" ref={advertisementListRef} onScroll={(event) => {
+          const list = event.currentTarget;
+          if (list.clientWidth) setActiveAdvertisement(Math.round(list.scrollLeft / list.clientWidth));
+        }} aria-label="Featured product advertisements">
+          {advertisements.map((advertisement) => <Link key={advertisement.id} to={`/products/${advertisement.id}`} className="store-catalog-ad" aria-label={`Featured product: ${advertisement.name}`}>
+            {imageOf(advertisement) ? <img src={imageOf(advertisement)} alt={advertisement.name}/> : <span className="store-catalog-ad-placeholder"><Store size={32}/></span>}
+            <span className="store-catalog-ad-copy"><small>FEATURED PRODUCT</small><b>{advertisement.name}</b><span>{advertisement.brand}</span><strong>{formatPrice(advertisement.sellingPrice, currency, rates)}</strong></span>
+          </Link>)}
+        </div>
+      </section>}
+    </section>
+    <section className="store-catalog-results">
+      <div className="store-filter-bar"><span>{loading ? "Loading products..." : `${products.length} products`}</span></div>
+      {error ? <EmptyState title="Products could not be loaded" text={error}/> : loading ? <Spinner/> : products.length ? <div className="store-products-grid">{products.map((product) => <ProductCard key={product.id} product={product} currency={currency} rates={rates}/>)}</div> : <EmptyState title="No products found" text="Try changing your search or filters."/>}
+    </section>
+  </div>;
+}
+
+export function StoreProductDetail() {
+  const { id } = useParams();
+  const { currency, rates, wishlistIds, wishlistReady, toggleWishlist } = useStoreContext();
+  const { user } = useAuth();
+  const navigate = useNavigate();
+  const location = useLocation();
+  const [product, setProduct] = useState(null);
+  const [quantity, setQuantity] = useState(1);
+  const [favoriteBusy, setFavoriteBusy] = useState(false);
+  const [selectedVariantId, setSelectedVariantId] = useState("");
+  const [galleryIndex, setGalleryIndex] = useState(0);
+  const [zoomed, setZoomed] = useState(false);
+  const [compareIds, setCompareIds] = useState(() => {
+    try { return JSON.parse(localStorage.getItem("ims-compare") || "[]"); } catch { return []; }
+  });
+  const [comparisonProducts, setComparisonProducts] = useState([]);
+  const [relatedProducts, setRelatedProducts] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const { toast, notify, dismiss } = useToast();
+  useEffect(() => {
+    setLoading(true);
+    api.get(`/public/products/${id}`).then(({ data }) => {
+      const item = data.data || data;
+      setProduct(item);
+      setSelectedVariantId(item.variants?.[0]?.id || item.variants?.[0]?._id || "");
+      setGalleryIndex(0);
+      setQuantity(1);
+      if (user?.role === "customer") api.post(`/account/recently-viewed/${id}`).catch((reason) => notify(messageOf(reason), "error"));
+    }).catch((reason) => setError(messageOf(reason))).finally(() => setLoading(false));
+  }, [id, user?.role]);
+  useEffect(() => {
+    if (!product?.category?.name) { setRelatedProducts([]); return; }
+    api.get("/public/products", { params: { category: product.category.name, limit: 6 } })
+      .then(({ data }) => setRelatedProducts((data.data || []).filter((item) => String(item.id) !== String(product.id)).slice(0, 4)))
+      .catch((reason) => notify(messageOf(reason), "error"));
+  }, [product?.category?.name, product?.id]);
+  useEffect(() => {
+    if (!compareIds.length) { setComparisonProducts([]); return; }
+    let active = true;
+    Promise.allSettled(compareIds.map((productId) => api.get(`/public/products/${productId}`).then(({ data }) => data.data || data)))
+      .then((results) => {
+        if (!active) return;
+        const items = [];
+        const validIds = [];
+        results.forEach((result, index) => {
+          if (result.status === "fulfilled") {
+            items.push(result.value);
+            validIds.push(compareIds[index]);
+          }
+        });
+        setComparisonProducts(items);
+        if (validIds.length !== compareIds.length) {
+          setCompareIds(validIds);
+          localStorage.setItem("ims-compare", JSON.stringify(validIds));
+        }
+      });
+    return () => { active = false; };
+  }, [compareIds.join("|")]);
+  function add(event) {
+    if (!product) return;
+    const variant = product.variants?.find((item) => String(item.id || item._id || "") === selectedVariantId);
+    const stockLabel = variant?.stockLabel || product.stockLabel;
+    if (stockLabel === "out of stock" && product.availabilityStatus !== "pre-order") return notify("This product is currently unavailable", "error");
+    const cart = cartItems();
+    const variantId = variant?.id || variant?._id;
+    const existing = cart.find((item) => String(item.productId || item.id || item._id) === String(product.id) && String(item.variantId || "") === String(variantId || ""));
+    const selectedImage = variant?.image || product.images?.[galleryIndex] || imageOf(product);
+    const displayPrice = variant?.price ?? product.sellingPrice;
+    if (existing) {
+      if (existing.quantity + Number(quantity) > 50) return notify("You can add up to 50 of this product variant", "error");
+      existing.quantity += Number(quantity);
+    }
+    else cart.push({
+      ...product,
+      ...(variant || {}),
+      productId: product.id,
+      variantId,
+      variantLabel: variantText(variant),
+      variantAttributes: variant?.attributes || {},
+      imageUrl: selectedImage,
+      price: displayPrice,
+      sellingPrice: displayPrice,
+      stockLabel,
+      quantity: Number(quantity),
+    });
+    saveCart(cart, { source: event.currentTarget, image: selectedImage });
+    notify("Added to cart", "success", 2500);
+  }
+  if (loading) return <Spinner/>;
+  if (error || !product) return <section className="store-section"><EmptyState title="Product not found" text={error}/></section>;
+  const variants = product.variants || [];
+  const selectedVariant = variants.find((variant) => String(variant.id || variant._id || "") === selectedVariantId) || variants[0];
+  const images = [...new Set([selectedVariant?.image, ...(product.images || []), product.imageUrl].filter(Boolean))];
+  const image = images[galleryIndex] || selectedVariant?.image || imageOf(product);
+  const isCustomer = user?.role === "customer";
+  const isFavorited = wishlistIds.has(String(product.id));
+  const stockLabel = selectedVariant?.stockLabel || product.stockLabel;
+  const attributeLabel = variantText(selectedVariant);
+  const reviewList = Array.isArray(product.reviews) ? product.reviews : product.reviews?.reviews || [];
+  const reviewCount = Number(product.reviews?.count ?? product.reviewCount ?? reviewList.length);
+  const averageRating = Number(product.reviews?.averageRating ?? product.averageRating ?? product.rating ?? 0);
+  const requestHref = `/account?tab=requests&product=${encodeURIComponent(product.name)}&variant=${encodeURIComponent(attributeLabel || selectedVariant?.sku || "")}`;
+  const specificationRows = product.specs && !Array.isArray(product.specs)
+    ? Object.entries(product.specs).filter(([, value]) => value !== "" && value != null).map(([key, value]) => [key, Array.isArray(value) ? value.join(", ") : value])
+    : (product.specs || []).map((spec) => [spec.key, spec.value]);
+  function toggleCompare() {
+    const next = compareIds.includes(product.id)
+      ? compareIds.filter((productId) => productId !== product.id)
+      : compareIds.length < 3 ? [...compareIds, product.id] : null;
+    if (!next) return notify("Compare up to three products at a time", "error");
+    setCompareIds(next);
+    localStorage.setItem("ims-compare", JSON.stringify(next));
+    notify(next.includes(product.id) ? "Added to compare" : "Removed from compare");
+  }
+  async function toggleFavorite() {
+    if (!user) return navigate("/login", { state: { from: `${location.pathname}${location.search}` } });
+    if (!isCustomer) return notify("Favorites are available to customer accounts", "error");
+    setFavoriteBusy(true);
+    try {
+      const saved = await toggleWishlist(product.id);
+      if (saved !== null) notify(saved ? "Added to your favorites" : "Removed from your favorites", "success");
+    }
+    catch (reason) { notify(messageOf(reason), "error"); }
+    finally { setFavoriteBusy(false); }
+  }
+  async function share() {
+    try {
+      const result = await shareProductLink(product);
+      if (result === "copied") notify("Product link copied", "success");
+    } catch (reason) {
+      if (reason?.name !== "AbortError") notify(messageOf(reason), "error");
+    }
+  }
+  return <>
+    <Toast toast={toast} dismiss={dismiss}/>
+    <div className="store-product-detail-page">
+      <nav className="store-breadcrumb" aria-label="Breadcrumb">
+        <Link to="/home">Home</Link><span>/</span><Link to="/products">Products</Link><span>/</span><b>{product.name}</b>
+      </nav>
+      <section className="store-detail">
+        <div className={`store-detail-image${zoomed ? " is-zoomed" : ""}`} onClick={() => setZoomed((value) => !value)} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") setZoomed((value) => !value); }} role="button" tabIndex={0} aria-label={zoomed ? "Zoom out product image" : "Zoom in product image"}>
+          <div className="store-detail-image-glow"/>
+          <div className="store-detail-image-topline"><span>{product.brand}</span>{product.isNew && <b>NEW ARRIVAL</b>}</div>
+          {image ? <img src={image.startsWith("/") ? `${apiOrigin}${image}` : image} alt={product.name}/> : <Flame size={72}/>}
+          <div className="store-detail-image-caption"><span>NK GUPTA STORES</span><b>{product.category?.name || "Kitchenware"}</b></div>
+          <span className="store-detail-zoom-label">Click image to {zoomed ? "zoom out" : "zoom in"}</span>
+        </div>
+        <div className="store-detail-info">
+          <div className="store-detail-label-row">
+            <span className="store-eyebrow">{product.brand} · {product.category?.name || "Kitchenware"}</span>
+            <div className="store-detail-feature-tags">{product.featured && <span>Featured</span>}{(product.isNew || product.isNewArrival) && <span>New</span>}</div>
+          </div>
+          <h1>{product.name}</h1>
+          <p>{product.shortDescription || product.description || "A quality kitchenware product from NK Gupta Stores."}</p>
+          <div className="store-detail-rating">
+            {reviewCount > 0
+              ? <><RatingStars value={averageRating} label="average customer rating"/><span>{averageRating.toFixed(1)} · {reviewCount} {reviewCount === 1 ? "review" : "reviews"}</span><a href="#reviews">Read reviews</a></>
+              : <span className="store-product-rating-empty"><Star size={13} aria-hidden="true"/>No reviews yet</span>}
+          </div>
+          {variants.length > 0 && <label className="store-detail-variant-select"><span>Choose variant</span><select value={selectedVariant?.id || selectedVariant?._id || ""} onChange={(event) => { setSelectedVariantId(event.target.value); setGalleryIndex(0); setZoomed(false); }} aria-label="Choose product variant">{variants.map((variant, index) => {
+            const label = variantText(variant) || variant.sku || `Variant ${index + 1}`;
+            return <option key={variant.id || variant._id || variant.sku || index} value={variant.id || variant._id || ""}>{label}{variant.stockLabel ? ` · ${variant.stockLabel}` : ""}</option>;
+          })}</select></label>}
+          {images.length > 1 && <div className="store-detail-gallery" aria-label="Product images">{images.map((galleryImage, index) => <button key={`${galleryImage}-${index}`} type="button" className={index === galleryIndex ? "active" : ""} onClick={() => { setGalleryIndex(index); setZoomed(false); }} aria-label={`Show product image ${index + 1}`}><img src={galleryImage.startsWith("/") ? `${apiOrigin}${galleryImage}` : galleryImage} alt=""/></button>)}</div>}
+          <div className="store-detail-price-card">
+            <div><span>{product.unit ? `Price per ${product.unit}` : "Price"}</span><strong>{selectedVariant?.price != null ? formatPrice(selectedVariant.price, currency, rates) : formatPrice(product.sellingPrice, currency, rates)}</strong></div>
+            {product.discountPercent > 0 && <span className="store-detail-discount">{product.discountPercent}% campaign discount</span>}
+          </div>
+          <div className="store-detail-status"><StatusBadge value={stockLabel || product.availabilityStatus || "in stock"}/><span>{stockLabel === "out of stock" ? (product.availabilityStatus === "pre-order" ? "Available for pre-order" : "Currently out of stock") : stockLabel === "low stock" ? "Limited stock remaining" : "Available to order"}</span></div>
+          {(selectedVariant?.sku || product.sku) && <small className="store-sku">SKU {selectedVariant?.sku || product.sku}{attributeLabel ? ` · ${attributeLabel}` : ""}</small>}
+          <div className="store-detail-purchase">
+            <label className="store-quantity"><span>Quantity</span><div className="store-quantity-stepper"><button type="button" aria-label="Decrease quantity" disabled={quantity <= 1} onClick={() => setQuantity((value) => Math.max(1, value - 1))}>−</button><input type="number" min="1" max="50" value={quantity} onChange={(event) => setQuantity(Math.min(50, Math.max(1, Number(event.target.value) || 1)))}/><button type="button" aria-label="Increase quantity" disabled={quantity >= 50} onClick={() => setQuantity((value) => Math.min(50, value + 1))}>+</button></div></label>
+            <div className="store-detail-actions">{stockLabel === "out of stock" && product.availabilityStatus !== "pre-order" ? <Link to={isCustomer ? requestHref : "/login"} state={!isCustomer ? { from: `/products/${id}` } : undefined} className="store-primary-link">Request this product</Link> : <Button onClick={add}><ShoppingCart size={16} aria-hidden="true"/>Add to cart</Button>}<Button variant="ghost" onClick={toggleFavorite} disabled={favoriteBusy || (isCustomer && !wishlistReady)} aria-pressed={isFavorited}><Heart size={16} fill={isFavorited ? "currentColor" : "none"} aria-hidden="true"/>{isFavorited ? "Saved" : "Add to favorites"}</Button><Button variant="ghost" onClick={share}><Share2 size={16} aria-hidden="true"/>Share</Button><Button variant="ghost" onClick={toggleCompare}>{compareIds.includes(product.id) ? "Remove comparison" : "Compare"}</Button><Link to="/cart" className="store-text-link">Go to cart</Link></div>
+          </div>
+          {product.deliveryNote && <p className="store-detail-note"><b>Delivery</b>{product.deliveryNote}</p>}
+        </div>
+      </section>
+      <section className="store-detail-content-grid">
+        <section className="store-detail-spec-panel">
+          <div className="store-detail-spec-heading"><span className="store-eyebrow">PRODUCT DETAILS</span><h2>Highlights & specifications</h2></div>
+          {product.highlights?.length > 0 && <ul className="store-detail-highlights">{product.highlights.map((highlight) => <li key={highlight}>{highlight}</li>)}</ul>}
+          {product.description && <p className="store-detail-description">{product.description}</p>}
+          {specificationRows.length > 0 && <div className="store-detail-spec-list">{specificationRows.map(([key, value]) => <div className="detail-row" key={key}><span>{key.replaceAll(/([A-Z])/g, " $1")}</span><b>{displaySpecValue(value)}</b></div>)}</div>}
+          {!product.description && !product.highlights?.length && !specificationRows.length && <p className="store-detail-description">Product specifications will be updated soon.</p>}
+        </section>
+        <section className="store-detail-spec-panel store-detail-tag-panel">
+          <div className="store-detail-spec-heading"><span className="store-eyebrow">CARE & SUPPORT</span><h2>Product information</h2></div>
+          {product.warrantyMonths > 0 && <div className="detail-row"><span>Warranty</span><b>{product.warrantyMonths} months</b></div>}
+          {product.careInstructions && <div className="detail-row"><span>Care instructions</span><b>{product.careInstructions}</b></div>}
+          {product.returnPolicyNote && <div className="detail-row"><span>Returns</span><b>{product.returnPolicyNote}</b></div>}
+          {product.originCountry && <div className="detail-row"><span>Origin</span><b>{product.originCountry}</b></div>}
+          {product.tags?.length > 0 && <div className="store-detail-tag-list">{product.tags.map((tag) => <span className="store-detail-tag" key={tag}>{tag.replaceAll("-", " ")}</span>)}</div>}
+        </section>
+      </section>
+      <section className="store-detail-reviews" id="reviews">
+        <div className="store-detail-spec-heading"><span className="store-eyebrow">CUSTOMER FEEDBACK</span><h2>Reviews</h2></div>
+        {reviewList.length ? reviewList.map((review, index) => <article className="store-detail-review" key={review.id || review._id || index}><b>{review.customerName || review.user?.name || "Customer"}</b><RatingStars value={review.rating} label="customer rating"/><p>{review.comment}</p></article>) : <p className="muted">No reviews have been published for this product yet.</p>}
+      </section>
+      {relatedProducts.length > 0 && <section className="store-section store-detail-related"><div className="store-section-heading"><div><span className="store-eyebrow">MORE TO EXPLORE</span><h2>Related products</h2></div><Link to="/products">View all <ArrowRight size={14}/></Link></div><div className="store-products-grid">{relatedProducts.map((item) => <ProductCard key={item.id} product={item} currency={currency} rates={rates}/>)}</div></section>}
+      {comparisonProducts.length > 0 && <section className="store-detail-reviews store-detail-compare"><div className="store-detail-spec-heading"><span className="store-eyebrow">PRODUCT COMPARISON</span><h2>Compare selected products</h2></div>{comparisonProducts.length < 2 && <p className="muted">Add another product to compare features side by side.</p>}<div className="store-detail-compare-grid">{comparisonProducts.map((item) => <article key={item.id}><button type="button" className="store-detail-compare-remove" onClick={() => { const next = compareIds.filter((productId) => productId !== item.id); setCompareIds(next); localStorage.setItem("ims-compare", JSON.stringify(next)); }}>Remove</button><b>{item.name}</b><span>{item.brand}</span><span>{item.unit || "pcs"}</span>{item.sellingPrice != null && <strong>{formatPrice(item.sellingPrice, currency, rates)}</strong>}</article>)}</div></section>}
+    </div>
+  </>;
+}
+
+export function StoreCampaigns() {
+  const { currency, rates } = useStoreContext();
+  const [campaigns, setCampaigns] = useState([]);
+  const [products, setProducts] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  useEffect(() => { Promise.all([api.get("/public/campaigns"), api.get("/public/products", { params: { limit: 100 } })]).then(([a, b]) => { setCampaigns(a.data.data || []); setProducts(b.data.data || []); }).catch((reason) => setError(messageOf(reason))).finally(() => setLoading(false)); }, []);
+  if (loading) return <Spinner/>;
+  if (error) return <EmptyState title="Offers could not be loaded" text={error}/>;
+  return <div className="store-offers-page">
+    <div className="store-offers-layout">
+      <section className="store-catalog-heading"><div><span className="store-eyebrow">SPECIAL PRICES</span><h1>Offers & promotions</h1><p>Discover current offers from NK Gupta Stores.</p></div></section>
+      {campaigns.length ? <div className="store-campaigns">{campaigns.map((campaign) => <article key={campaign.id} className="store-campaign">{campaign.bannerImage && <img src={campaign.bannerImage.startsWith("/") ? `${apiOrigin}${campaign.bannerImage}` : campaign.bannerImage} alt=""/>}<div><small>OFFER ENDS {new Date(campaign.endsAt).toLocaleDateString()}</small><h2>{campaign.title}</h2>{campaign.percentDiscount > 0 && <b>Save {campaign.percentDiscount}%</b>}</div></article>)}</div> : <div className="store-offer-empty"><EmptyState title="No active offers" text="Check back soon for new promotions."/></div>}
+    </div>
+    <ProductShelf title="Featured offers" eyebrow="SELECTED PRODUCTS" products={products} currency={currency} rates={rates}/>
+  </div>;
+}
+
+export { ProductCard, cartItems, formatPrice, saveCart };

@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 360" role="img" aria-labelledby="title">
+  <title id="title">Gas stove illustration</title>
+  <rect width="480" height="360" rx="28" fill="#f5e9d8"/>
+  <circle cx="240" cy="170" r="118" fill="#ead1ad"/>
+  <rect x="126" y="139" width="228" height="125" rx="24" fill="#495968"/>
+  <circle cx="190" cy="181" r="43" fill="none" stroke="#d7a45e" stroke-width="12"/>
+  <circle cx="290" cy="181" r="43" fill="none" stroke="#d7a45e" stroke-width="12"/>
+  <path d="M177 118l13 17 13-17M277 118l13 17 13-17" fill="none" stroke="#495968" stroke-width="10" stroke-linecap="round"/>
+  <circle cx="183" cy="238" r="7" fill="#f5e9d8"/><circle cx="240" cy="238" r="7" fill="#f5e9d8"/><circle cx="297" cy="238" r="7" fill="#f5e9d8"/>
+  <text x="240" y="310" text-anchor="middle" fill="#344355" font-family="Arial,sans-serif" font-size="21" font-weight="700">GAS STOVES</text>
+</svg>

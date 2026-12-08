@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AlertCircle, LoaderCircle, Search, X } from "lucide-react";
 
 export function Button({ children, variant = "primary", className = "", ...props }) {
@@ -35,7 +35,17 @@ export function Toast({ toast, dismiss }) {
 }
 export function useToast() {
   const [toast, setToast] = useState(null);
-  const notify = (message, type = "success") => { setToast({ message, type }); window.setTimeout(() => setToast(null), 3600); };
-  return { toast, notify, dismiss: () => setToast(null) };
+  const timer = useRef(null);
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+  const notify = (message, type = "success", duration = 3600) => {
+    window.clearTimeout(timer.current);
+    setToast({ message, type });
+    timer.current = window.setTimeout(() => setToast(null), duration);
+  };
+  const dismiss = () => {
+    window.clearTimeout(timer.current);
+    setToast(null);
+  };
+  return { toast, notify, dismiss };
 }
 export const money = (value) => `NPR ${Number(value || 0).toLocaleString("en-NP")}`;

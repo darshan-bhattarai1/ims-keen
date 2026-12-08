@@ -2,6 +2,9 @@ const mongoose = require('mongoose');
 
 const stockMovementSchema = new mongoose.Schema({
   product: { type: mongoose.Schema.Types.ObjectId, ref: 'Product', required: true, index: true },
+  variantId: { type: mongoose.Schema.Types.ObjectId, default: null, index: true },
+  variantSku: { type: String, trim: true, maxlength: 64, default: '' },
+  variantLabel: { type: String, trim: true, maxlength: 120, default: '' },
   type: { type: String, enum: ['purchase', 'sale', 'adjustment', 'return'], required: true },
   reason: { type: String, trim: true, maxlength: 120, default: '' },
   quantity: { type: Number, required: true, min: 0 },

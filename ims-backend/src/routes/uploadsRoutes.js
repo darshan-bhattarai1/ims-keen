@@ -1,14 +1,15 @@
 const express = require('express');
 const multer = require('multer');
+const rateLimit = require('express-rate-limit');
 const path = require('path');
-const fs = require('fs');
 const crypto = require('crypto');
 const uploads = require('../controllers/uploadsController');
 const { allowRoles } = require('../middleware/auth');
 
+const { resolveUploadDirectory } = require('../config/uploads');
+
 const router = express.Router();
-const uploadDirectory = path.resolve(process.env.UPLOAD_DIR || 'uploads');
-fs.mkdirSync(uploadDirectory, { recursive: true });
+const uploadDirectory = resolveUploadDirectory();
 const storage = multer.diskStorage({
   destination: (_req, _file, callback) => callback(null, uploadDirectory),
   filename: (_req, _file, callback) => callback(null, `${Date.now()}-${crypto.randomBytes(8).toString('hex')}.upload`),
@@ -24,6 +25,14 @@ const upload = multer({
   },
 });
 
-router.post('/', allowRoles('admin'), upload.single('image'), uploads.uploadImage);
+const uploadLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 10,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { message: 'Too many image uploads; try again later' },
+});
+
+router.post('/', allowRoles('admin'), uploadLimiter, upload.single('image'), uploads.uploadImage);
 
 module.exports = router;

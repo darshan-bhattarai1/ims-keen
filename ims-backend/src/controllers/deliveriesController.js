@@ -1,4 +1,4 @@
-const { User, Product, Order, Delivery, asyncHandler, sendPage, validId } = require('./shared');
+const { User, Order, Delivery, asyncHandler, sendPage, validId } = require('./shared');
 const { markOrderDelivered } = require('../services/orderTransitionService');
 
 exports.listDeliveries = asyncHandler(async (req, res) => {
@@ -7,10 +7,6 @@ exports.listDeliveries = asyncHandler(async (req, res) => {
   if (req.query.order && validId(req.query.order)) filter.order = req.query.order;
   if (req.user.role === 'customer') {
     const orders = await Order.find({ customer: req.user.id }).distinct('_id');
-    filter.order = { $in: orders };
-  } else if (req.user.role === 'supplier') {
-    const productIds = await Product.find({ supplier: req.user.id }).distinct('_id');
-    const orders = await Order.find({ 'items.product': { $in: productIds } }).distinct('_id');
     filter.order = { $in: orders };
   }
   return sendPage(res, req.query, filter, Delivery, null, [{ path: 'order', select: 'orderNumber customer total status', populate: { path: 'customer', select: 'name email' } }]);
@@ -36,6 +32,9 @@ exports.createDelivery = asyncHandler(async (req, res) => {
 exports.updateDelivery = asyncHandler(async (req, res) => {
   const delivery = await Delivery.findById(req.params.id);
   if (!delivery) return res.status(404).json({ message: 'Delivery not found' });
+  if (delivery.status === 'delivered' && req.body.status && req.body.status !== 'delivered') {
+    return res.status(409).json({ message: 'Delivered deliveries cannot be reverted' });
+  }
   if (req.body.status === 'delivered') {
     const order = await Order.findById(delivery.order).select('status');
     if (!order) return res.status(404).json({ message: 'Order not found' });

@@ -19,10 +19,10 @@ This is not a guarantee that the application is free of vulnerabilities.
 
 ## Project architecture and scope
 
-- **Backend:** CommonJS Node.js/Express REST API; Mongoose models for users, products, categories, embedded order items, payments, deliveries, stock movements, purchase orders, feedback, and settings. Resource controllers/routes, middleware, services, validation, and utilities are under `ims-backend/src/`.
+- **Backend:** CommonJS Node.js/Express REST API; Mongoose models for users, products, categories, embedded order items, payments, deliveries, stock movements, feedback, and settings. Resource controllers/routes, middleware, services, validation, and utilities are under `ims-backend/src/`.
 - **Frontend:** React/Vite SPA with React Router, Axios, role-aware screens, shared components, and JWT authentication state under `ims-frontend/src/`.
-- **Authentication and roles:** Bearer JWT with HS256; roles are admin, customer, and supplier. UI route guards are backed by API authorization middleware.
-- **Database isolation:** No tenant, branch, or warehouse-level multi-tenancy was found. Supplier and customer ownership filters are used where applicable.
+- **Authentication and roles:** Bearer JWT with HS256; roles are admin and customer. UI route guards are backed by API authorization middleware.
+- **Database isolation:** No tenant, branch, or warehouse-level multi-tenancy was found. Customer ownership filters are used where applicable.
 - **API surface:** REST only. No GraphQL, WebSockets, server-sent events, OAuth/OIDC, password-reset, email-verification, MFA, or real payment-provider integration was found. See [API.md](./API.md) for the endpoint reference.
 - **Configuration:** MongoDB URI and JWT secret are read from environment variables; startup checks required values and JWT secret strength. Upload directory, CORS origin, proxy trust, rate limits, seed behavior, and mock-payment policy are configurable.
 - **Prior finding rechecked:** Production seeding rejects the public demo password and rotates existing admin accounts still using it; the login UI only displays demo credentials in development.
@@ -49,7 +49,7 @@ The source inventory included backend controllers, route modules, Mongoose model
 ## Other security controls verified by code review and existing tests
 
 - **Authentication:** HS256 is pinned; passwords are bcrypt-hashed; password/email changes require current password; password changes invalidate older tokens; production seed refuses the public development admin password and rotates existing admins using it.
-- **Authorization and data isolation:** Role checks are enforced at API routes; customers are restricted to their own records; supplier products/orders/purchase requests are scoped and supplier-visible customer/payment data is redacted.
+- **Authorization and data isolation:** Role checks are enforced at API routes; customers are restricted to their own records.
 - **Input and query handling:** Request schemas validate write bodies; query sanitizer rejects nested/object values, `$` keys, and dotted keys; applicable enum filters are validated.
 - **Payment/order integrity:** Customer discounts/taxes are ignored, order quantities are bounded, stock changes are checked, payment creation is role-restricted, duplicate paid confirmation is guarded atomically, and cancelled orders reject payment.
 - **Uploads:** Image signatures are checked, names/extensions are server-generated, rejected files are removed, image URL inputs are constrained, and static upload responses use restrictive headers.
@@ -61,7 +61,7 @@ The source inventory included backend controllers, route modules, Mongoose model
 
 | Check | Result | Notes |
 |---|---|---|
-| Backend E2E/security suite | **Passed** | Run against an isolated local API process and local MongoDB test/demo database. Includes registration/login, order/stock flow, payment behavior, delivery/COD, feedback, reports, purchases, supplier privacy, query sanitization, seed policy, uploads, rate limits, and production configuration. |
+| Backend E2E/security suite | **Passed** | Run against an isolated local API process and local MongoDB test/demo database. Includes registration/login, order/stock flow, payment behavior, delivery/COD, feedback, reports, query sanitization, seed policy, uploads, rate limits, and production configuration. |
 | Production mock-payment regression | **Passed** | Explicit `ALLOW_MOCK_PAYMENTS=true` still yields 403 for mock confirmation in production. |
 | Frontend production build | **Passed** | `npm --prefix ims-frontend run build` |
 | Browser smoke check | **Passed** | Landing, login, and registration loaded at 390px and 1440px with no horizontal overflow or browser console/page errors. This was not a full authenticated UI walkthrough. |

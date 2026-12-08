@@ -1,9 +1,11 @@
-const { Product, StockMovement, asyncHandler, sendPage, pagination, validId } = require('./shared');
+const { Product, StockMovement, User, Settings, asyncHandler, sendPage, pagination, validId } = require('./shared');
+const Notification = require('../models/Notification');
 
 exports.listMovements = asyncHandler(async (req, res) => {
   const filter = {};
   if (req.query.product && validId(req.query.product)) filter.product = req.query.product;
   if (req.query.productId && validId(req.query.productId)) filter.product = req.query.productId;
+  if (req.query.variantId && validId(req.query.variantId)) filter.variantId = req.query.variantId;
   if (req.query.type) filter.type = req.query.type;
   if (req.query.reason) filter.reason = req.query.reason;
   return sendPage(res, req.query, filter, StockMovement, null, [
@@ -12,7 +14,7 @@ exports.listMovements = asyncHandler(async (req, res) => {
 });
 
 exports.adjustStock = asyncHandler(async (req, res) => {
-  const { productId: requestedProductId, product, type, quantity, delta, reason, notes, note, reference } = req.body;
+  const { productId: requestedProductId, product, variantId, type, quantity, delta, reason, notes, note, reference, unitCost } = req.body;
   const productId = requestedProductId || product;
   if (!validId(productId)) return res.status(400).json({ message: 'A valid product is required' });
   if (!['add', 'remove', 'set', 'purchase', 'sale', 'adjustment', 'return'].includes(type)) return res.status(400).json({ message: 'Type must be add, remove or set' });
@@ -34,26 +36,51 @@ exports.adjustStock = asyncHandler(async (req, res) => {
   }
   const current = await Product.findById(productId);
   if (!current) return res.status(404).json({ message: 'Product not found' });
-  const previousStock = current.stock;
+  const variant = variantId ? current.variants.id(variantId) : null;
+  if (variantId && !variant) return res.status(404).json({ message: 'Variant not found for this product' });
+  if (current.variants.length && !variantId) return res.status(400).json({ message: 'A variant is required for this product' });
+  const previousStock = variant ? variant.stock : current.stock;
   newStock = newStock === undefined ? previousStock + change : newStock;
   if (newStock < 0) return res.status(409).json({ message: 'Insufficient stock' });
   const stockChange = newStock - previousStock;
-  const updated = await Product.findOneAndUpdate(
-    { _id: productId, stock: previousStock },
-    { $set: { stock: newStock } },
-    { new: true, runValidators: true },
-  );
+  const updated = variant
+    ? await Product.findOneAndUpdate(
+      { _id: productId, variants: { $elemMatch: { _id: variantId, stock: previousStock } } },
+      { $set: { 'variants.$.stock': newStock } },
+      { new: true, runValidators: true },
+    )
+    : await Product.findOneAndUpdate(
+      { _id: productId, stock: previousStock, 'variants.0': { $exists: false } },
+      { $set: { stock: newStock } },
+      { new: true, runValidators: true },
+    );
   if (!updated) return res.status(409).json({ message: 'Stock changed concurrently; retry the adjustment' });
   movementType = type === 'add' || type === 'purchase' ? 'purchase' : type === 'remove' || type === 'sale' ? 'sale' : 'adjustment';
   let movement;
   try {
     movement = await StockMovement.create({
-      product: updated.id, type: movementType, quantity: Math.abs(stockChange), previousStock, newStock,
-      reason: reason || type, note: notes || note || '', reference, createdBy: req.user.id,
+      product: updated.id, variantId: variant?.id || null, variantSku: variant?.sku || '', variantLabel: variant?.label || '',
+      type: movementType, quantity: Math.abs(stockChange), previousStock, newStock,
+      reason: reason || type, note: notes || note || '', reference, unitCost, createdBy: req.user.id,
     });
   } catch (error) {
-    await Product.updateOne({ _id: updated.id, stock: newStock }, { $set: { stock: previousStock } });
+    if (variant) {
+      await Product.updateOne({ _id: updated.id, 'variants._id': variantId, 'variants.stock': newStock }, { $set: { 'variants.$.stock': previousStock } });
+    } else await Product.updateOne({ _id: updated.id, stock: newStock }, { $set: { stock: previousStock } });
     throw error;
+  }
+  const lowStockLevel = variant ? variant.lowStockLevel : updated.minStock;
+  if (previousStock > lowStockLevel && newStock <= lowStockLevel) {
+    const settings = await Settings.findOne({ key: 'store' }).select('notifications.lowStock');
+    if (settings?.notifications?.lowStock) {
+      const administrators = await User.find({ role: 'admin', isActive: true }).select('_id');
+      if (administrators.length) await Notification.insertMany(administrators.map((administrator) => ({
+        user: administrator.id,
+        type: 'system',
+        message: `${updated.name}${variant ? ` (${variant.label})` : ''} is at or below its reorder threshold`,
+        resourceId: updated.id,
+      })));
+    }
   }
   res.status(201).json({ data: { product: updated, movement } });
 });
@@ -63,27 +90,46 @@ exports.inventoryReport = asyncHandler(async (req, res) => {
   const filter = { isActive: true };
   if (req.query.brand) filter.brand = req.query.brand;
   if (req.query.category && validId(req.query.category)) filter.category = req.query.category;
-  if (req.query.stockStatus === 'low-stock' || req.query.lowStock === 'true') {
-    filter.$expr = { $and: [{ $gt: ['$stock', 0] }, { $lte: ['$stock', '$minStock'] }] };
-  } else if (req.query.stockStatus === 'out-of-stock' || req.query.outOfStock === 'true') {
-    filter.stock = { $lte: 0 };
-  } else if (req.query.stockStatus === 'in-stock') {
-    filter.$expr = { $gt: ['$stock', '$minStock'] };
-  }
-  const [stock, summary, lowStock, movements, rows, total] = await Promise.all([
-    Product.aggregate([
-      { $match: { isActive: true } },
-      { $group: { _id: null, units: { $sum: '$stock' }, costValue: { $sum: { $multiply: ['$stock', '$costPrice'] } }, retailValue: { $sum: { $multiply: ['$stock', '$sellingPrice'] } } } },
-    ]),
-    Product.aggregate([
-      { $match: { isActive: true } },
-      { $group: { _id: null, totalProducts: { $sum: 1 }, inStock: { $sum: { $cond: [{ $gt: ['$stock', '$minStock'] }, 1, 0] } }, lowStock: { $sum: { $cond: [{ $and: [{ $gt: ['$stock', 0] }, { $lte: ['$stock', '$minStock'] }] }, 1, 0] } }, outOfStock: { $sum: { $cond: [{ $lte: ['$stock', 0] }, 1, 0] } } } },
-    ]),
-    Product.find({ isActive: true, $expr: { $lte: ['$stock', '$minStock'] } }).populate('category', 'name').select('name sku stock minStock category brand availabilityStatus'),
+  const [products, movements] = await Promise.all([
+    Product.find(filter).populate('category', 'name').sort({ createdAt: -1 }).lean(),
     StockMovement.aggregate([{ $group: { _id: '$type', movements: { $sum: 1 }, quantity: { $sum: '$quantity' } } }]),
-    Product.find(filter).populate('category', 'name').populate('supplier', 'name companyName').sort({ createdAt: -1 }).skip(skip).limit(limit),
-    Product.countDocuments(filter),
   ]);
-  res.json({ data: rows, summary: { ...(summary[0] || { totalProducts: 0, inStock: 0, lowStock: 0, outOfStock: 0 }), valuation: stock[0] || { units: 0, costValue: 0, retailValue: 0 }, lowStockProducts: lowStock, movements }, pagination: { page, limit, total, pages: Math.ceil(total / limit) } });
+  const rows = products.flatMap((product) => (product.variants?.length ? product.variants.map((variant) => ({
+    ...product,
+    variantId: variant._id,
+    variantLabel: variant.label,
+    variantSku: variant.sku,
+    sku: variant.sku,
+    stock: variant.stock,
+    minStock: variant.lowStockLevel,
+    costPrice: variant.costPrice,
+    sellingPrice: variant.price,
+  })) : [{ ...product, variantId: null, variantLabel: '', variantSku: '', minStock: product.minStock }]));
+  const lowStock = rows.filter((row) => row.stock <= (row.minStock || 0));
+  const matchingRows = rows.filter((row) => {
+    if (req.query.stockStatus === 'low-stock' || req.query.lowStock === 'true') return row.stock > 0 && row.stock <= (row.minStock || 0);
+    if (req.query.stockStatus === 'out-of-stock' || req.query.outOfStock === 'true') return row.stock <= 0;
+    if (req.query.stockStatus === 'in-stock') return row.stock > (row.minStock || 0);
+    return true;
+  });
+  const data = matchingRows.slice(skip, skip + limit);
+  const total = matchingRows.length;
+  const valuation = rows.reduce((summary, row) => {
+    summary.units += row.stock || 0;
+    summary.costValue += (row.stock || 0) * (row.costPrice || 0);
+    summary.retailValue += (row.stock || 0) * (row.sellingPrice || 0);
+    return summary;
+  }, { units: 0, costValue: 0, retailValue: 0 });
+  const summary = {
+    totalProducts: products.length,
+    inStock: rows.filter((row) => row.stock > (row.minStock || 0)).length,
+    lowStock: rows.filter((row) => row.stock > 0 && row.stock <= (row.minStock || 0)).length,
+    outOfStock: rows.filter((row) => row.stock <= 0).length,
+  };
+  res.json({
+    data,
+    summary: { ...summary, valuation, lowStockProducts: lowStock, movements },
+    pagination: { page, limit, total, pages: Math.ceil(total / limit) },
+  });
 });
 
