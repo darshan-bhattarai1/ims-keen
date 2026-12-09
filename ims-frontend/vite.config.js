@@ -5,7 +5,7 @@ export default defineConfig({
   plugins: [react()],
   server: {
     proxy: {
-      "/api/auth/google/callback": {
+      "/api/auth": {
         target: "http://localhost:5055",
       },
     },

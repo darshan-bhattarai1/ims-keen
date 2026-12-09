@@ -52,7 +52,10 @@ export function AuthProvider({ children }) {
       return current;
     },
     async completeGoogleLogin() {
-      const { data } = await api.post("/auth/google/exchange", {}, { withCredentials: true });
+      const { data } = await api.post("/auth/google/exchange", {}, {
+        baseURL: `${window.location.origin}/api`,
+        withCredentials: true,
+      });
       const token = data.token || data.accessToken;
       const current = data.user || data.data?.user || data.data;
       if (!token || !current) throw new Error("Google sign-in response was incomplete");

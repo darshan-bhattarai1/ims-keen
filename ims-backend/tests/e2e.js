@@ -98,8 +98,8 @@ async function testGooglePassportConfiguration() {
     configurePassport(productionPassport);
     assert.equal(
       productionPassport._strategy('google')._callbackURL,
-      'https://nk-gupta-stores-api.vercel.app/api/auth/google/callback',
-      'Production must not send localhost as the Google callback URL',
+      'https://nk-gupta-stores.vercel.app/api/auth/google/callback',
+      'Production must use the storefront proxy for the Google callback',
     );
   } finally {
     if (originalClientId === undefined) delete process.env.GOOGLE_CLIENT_ID;

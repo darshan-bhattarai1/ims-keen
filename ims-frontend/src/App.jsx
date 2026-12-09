@@ -359,7 +359,7 @@ function AuthPage({ register = false, adminOnly = false }) {
       adult: "1",
       returnTo: location.state?.from || roleHome("customer"),
     });
-    window.location.assign(`${apiOrigin}/api/auth/google?${params}`);
+    window.location.assign(`/api/auth/google?${params}`);
   }
 
   async function sendAdminPhoneCode(event) {

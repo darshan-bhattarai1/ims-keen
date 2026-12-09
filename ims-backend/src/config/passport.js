@@ -1,7 +1,7 @@
 const GoogleStrategy = require('passport-google-oauth20').Strategy;
 const { findOrCreateGoogleCustomer } = require('../services/googleAccountService');
 
-const PRODUCTION_GOOGLE_CALLBACK_URL = 'https://nk-gupta-stores-api.vercel.app/api/auth/google/callback';
+const PRODUCTION_GOOGLE_CALLBACK_URL = 'https://nk-gupta-stores.vercel.app/api/auth/google/callback';
 const LOCAL_CALLBACK_URL = /^https?:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?(?:\/|$)/i;
 
 function googleCallbackUrl() {
