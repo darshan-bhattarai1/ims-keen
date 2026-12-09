@@ -9,6 +9,12 @@ CommonJS Node.js/Express API using MongoDB, Mongoose, JWT, Zod validation, Helme
 3. Run `npm install`, `npm run seed`, then `npm run dev`. The API listens on port `5055`.
 4. Check `GET /api/health`.
 
+## Vercel deployment
+
+Set the Vercel project root directory to `ims-backend`. Vercel's Express entrypoint is `src/app.js`; it connects to MongoDB when health or data routes are called and reuses the connection within a warm function instance. Configure `MONGODB_URI`, a strong `JWT_SECRET`, `NODE_ENV=production`, and the exact frontend origin in `CLIENT_ORIGIN` as Vercel environment variables. `/api/health` checks MongoDB connectivity.
+
+When `VERCEL=1`, image uploads use `/tmp/uploads`, which is temporary function storage. Uploaded images will not persist across deployments or function instances; use durable object storage before relying on uploaded product images in production.
+
 Google sign-in uses Google Identity Services ID tokens. Set the same OAuth web client ID as `VITE_GOOGLE_CLIENT_ID` in the frontend and authorize the frontend origin in Google Cloud. The backend verifies the token audience and signature; no client secret or redirect URI is used.
 
 Customer password sign-ins require Firebase phone and email verification before customers can continue to the storefront. Add the Firebase web app's `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN`, `VITE_FIREBASE_PROJECT_ID`, and `VITE_FIREBASE_APP_ID` to the frontend environment, and set the matching `FIREBASE_PROJECT_ID` in the backend. The frontend uses Firebase's hosted JavaScript SDK; the backend verifies Firebase ID tokens against Google's signing certificates and the configured project. No Firebase service-account key is needed. In Firebase Authentication, enable Phone and Email/Password sign-in, configure the email verification template, allow SMS regions, and authorize the frontend domains (including localhost for local development). Google sign-in already requires Google's verified-email claim and does not prompt for a second email verification.

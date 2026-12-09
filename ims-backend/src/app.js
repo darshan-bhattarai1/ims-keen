@@ -7,6 +7,8 @@ const path = require('path');
 const { protect } = require('./middleware/auth');
 const { notFound, errorHandler } = require('./middleware/errors');
 const sanitizeQuery = require('./middleware/sanitizeQuery');
+const asyncHandler = require('./utils/asyncHandler');
+const connectDB = require('./config/db');
 
 const { resolveUploadDirectory } = require('./config/uploads');
 
@@ -56,7 +58,14 @@ const writeLimiter = rateLimit({
   handler: (_req, res) => res.status(429).json({ message: 'Too many write requests; try again later' }),
 });
 app.use('/api', requestLimiter, writeLimiter);
-app.get('/api/health', (_req, res) => res.json({ status: 'ok', service: 'ims-backend' }));
+app.get('/api/health', asyncHandler(async (_req, res) => {
+  await connectDB();
+  res.json({ status: 'ok', service: 'ims-backend' });
+}));
+app.use('/api', asyncHandler(async (_req, _res, next) => {
+  await connectDB();
+  next();
+}));
 app.use('/api/public', require('./routes/publicRoutes'));
 app.use('/uploads', express.static(uploadDirectory, {
   fallthrough: false,

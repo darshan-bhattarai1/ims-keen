@@ -696,6 +696,47 @@ async function stopServer(child) {
   if (child.exitCode === null) child.kill('SIGKILL');
 }
 
+async function testExpressEntryConnectsToDatabase() {
+  const port = await freePort();
+  const uploadDirectory = path.join(os.tmpdir(), `ims-vercel-entry-${port}`, 'uploads');
+  const child = spawn(
+    process.execPath,
+    ['-e', "require('./src/app').listen(Number(process.env.PORT))"],
+    {
+      cwd: backendRoot,
+      env: {
+        ...process.env,
+        MONGODB_URI: mongoUri,
+        JWT_SECRET: testJwtSecret,
+        NODE_ENV: 'test',
+        PORT: String(port),
+        UPLOAD_DIR: uploadDirectory,
+        CLIENT_ORIGIN: 'http://localhost:5180',
+      },
+    },
+  );
+  const base = `http://127.0.0.1:${port}/api`;
+
+  try {
+    for (let attempt = 0; attempt < 50; attempt += 1) {
+      if (child.exitCode !== null) throw new Error('Express entrypoint exited before becoming ready');
+      try {
+        const health = await fetch(`${base}/health`);
+        if (health.ok) break;
+      } catch (error) {
+        if (attempt === 49) throw error;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+
+    const categories = await fetch(`${base}/public/categories`);
+    assert.equal(categories.status, 200, 'Vercel Express entrypoint must connect to MongoDB before handling data routes');
+  } finally {
+    await stopServer(child);
+    fs.rmSync(path.dirname(uploadDirectory), { recursive: true, force: true });
+  }
+}
+
 async function run() {
   testStartupAndConfig();
   testProductionVerificationDefault();
@@ -706,6 +747,7 @@ async function run() {
   await testFirebaseLoginIdentityBinding();
   await testProductionAdminPasswordRotation();
   testProductionErrorPolicy();
+  await testExpressEntryConnectsToDatabase();
   assert.notEqual(getDemoPassword({}), getDemoPassword({}), 'Seed-generated demo passwords must be random');
   assert.equal(getDemoPassword({ SEED_DEMO_PASSWORD: 'ConfiguredDemo123!' }), 'ConfiguredDemo123!');
   assert.ok(escapeCsvCell('\t=1+1').startsWith('"\'\t'), 'CSV export must neutralize a leading tab');
