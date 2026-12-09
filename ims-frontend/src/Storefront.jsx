@@ -805,7 +805,6 @@ export function StoreCatalog() {
   const [loading, setLoading] = useState(cachedProducts === undefined);
   const [error, setError] = useState("");
   const [activeAdvertisement, setActiveAdvertisement] = useState(0);
-  const [filtersOpen, setFiltersOpen] = useState(false);
   const advertisementListRef = useRef(null);
   const selectedCategoryName = categories.find((item) => item.slug === category)?.name || "All categories";
   useEffect(() => {
@@ -891,29 +890,29 @@ export function StoreCatalog() {
       <div className="store-catalog-intro">
         <div className="store-catalog-heading">
           <span className="store-eyebrow">KITCHEN ESSENTIALS</span><h1>{heading}</h1>
-          <button type="button" className="store-catalog-filter-toggle" aria-label={`${filtersOpen ? "Hide" : "Show"} product filters`} aria-expanded={filtersOpen} aria-controls="store-catalog-filters" onClick={() => setFiltersOpen((open) => !open)}>
-            <span><SlidersHorizontal size={16} aria-hidden="true"/>Filters</span><span>{filtersOpen ? "Hide" : "Show"}</span>
-          </button>
           <p>Browse our collection and find the right products for your home.</p>
-        </div>
-        <div id="store-catalog-filters" className={`store-catalog-filter-row${filtersOpen ? " is-open" : ""}`} aria-label="Product filters">
-          <fieldset className="store-catalog-filter-group">
-            <legend>Browse</legend>
-            <div className="store-browse-filter-options">{[["", "All products"], ["new", "New arrivals"], ["top-sales", "Top sellers"]].map(([value, label]) => <label key={label}><input type="checkbox" checked={(collection || "") === value} onChange={(event) => updateCollection(event.target.checked ? value : "")}/><span>{label}</span></label>)}</div>
-          </fieldset>
-          <fieldset className="store-catalog-filter-group">
-            <legend>Brands</legend>
-            <div className="store-brand-filter-options">{brandOptions.map((option) => <label key={option}><input type="checkbox" checked={!brand || brand === option} onChange={(event) => toggleBrand(option, event.target.checked)}/><span>{option}</span></label>)}</div>
-          </fieldset>
-          <details className="store-catalog-category-dropdown">
-            <summary>Categories <span>{selectedCategoryName}</span></summary>
-            <div className="store-catalog-category-options">
-              <label><input type="checkbox" checked={!category} onChange={(event) => { if (event.target.checked) update("category", ""); }}/><span>All categories</span></label>
-              {categories.map((item) => <label key={item.id}><input type="checkbox" checked={category === item.slug} onChange={(event) => update("category", event.target.checked ? item.slug : "")}/><span>{item.name}</span></label>)}
+          <details className="store-catalog-filter-dropdown">
+            <summary><SlidersHorizontal size={16} aria-hidden="true"/>Filters</summary>
+            <div id="store-catalog-filters" className="store-catalog-filter-row" aria-label="Product filters">
+              <fieldset className="store-catalog-filter-group">
+                <legend>Browse</legend>
+                <div className="store-browse-filter-options">{[["", "All products"], ["new", "New arrivals"], ["top-sales", "Top sellers"]].map(([value, label]) => <label key={label}><input type="checkbox" checked={(collection || "") === value} onChange={(event) => updateCollection(event.target.checked ? value : "")}/><span>{label}</span></label>)}</div>
+              </fieldset>
+              <fieldset className="store-catalog-filter-group">
+                <legend>Brands</legend>
+                <div className="store-brand-filter-options">{brandOptions.map((option) => <label key={option}><input type="checkbox" checked={!brand || brand === option} onChange={(event) => toggleBrand(option, event.target.checked)}/><span>{option}</span></label>)}</div>
+              </fieldset>
+              <details className="store-catalog-category-dropdown">
+                <summary>Categories <span>{selectedCategoryName}</span></summary>
+                <div className="store-catalog-category-options">
+                  <label><input type="checkbox" checked={!category} onChange={(event) => { if (event.target.checked) update("category", ""); }}/><span>All categories</span></label>
+                  {categories.map((item) => <label key={item.id}><input type="checkbox" checked={category === item.slug} onChange={(event) => update("category", event.target.checked ? item.slug : "")}/><span>{item.name}</span></label>)}
+                </div>
+              </details>
             </div>
-          </details>
+            </details>
+          </div>
         </div>
-      </div>
       {advertisements.length > 0 && !category && <section className="store-catalog-ad-panel" aria-label="Featured products">
         {advertisements.length > 1 && <div className="store-catalog-ad-controls">
             <span>{activeAdvertisement + 1} / {advertisements.length}</span>
