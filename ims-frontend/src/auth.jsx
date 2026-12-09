@@ -54,7 +54,7 @@ export function AuthProvider({ children }) {
       const { data } = await api.post("/auth/firebase/login", { firebaseIdToken, password, role });
       const token = data.token || data.accessToken;
       const current = data.user || data.data?.user || data.data;
-      if (!token || !current) throw new Error("Firebase sign-in response was incomplete");
+      if (!token || !current) throw new Error("Sign-in response was incomplete");
       localStorage.setItem("ims-token", token);
       localStorage.setItem("ims-user", JSON.stringify(current));
       setUser(current);

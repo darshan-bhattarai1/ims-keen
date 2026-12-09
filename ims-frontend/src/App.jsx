@@ -14,11 +14,18 @@ import CustomerAccount from "./CustomerAccount";
 import AdminStoreTools from "./AdminStoreTools";
 import PhoneVerificationPage from "./PhoneVerification";
 import EmailVerificationPage from "./EmailVerification";
+import { PrivacyPolicyPage, TermsAndConditionsPage } from "./LegalPages";
+import AccountSetupProgress from "./AccountSetupProgress";
 import {
   firebaseEmailErrorMessage, sendFirebaseEmailVerification, sendFirebasePasswordResetEmail,
   signInFirebaseEmailUser, signInOrCreateFirebaseEmailUser,
 } from "./firebaseEmailAuth";
-import { firebasePhoneAuthConfigured, firebasePhoneErrorMessage, loadFirebasePhoneAuth } from "./firebasePhoneAuth";
+import {
+  firebasePhoneAuthConfigured,
+  firebasePhoneErrorMessage,
+  loadFirebasePhoneAuth,
+  PHONE_RESEND_COOLDOWN_SECONDS,
+} from "./firebasePhoneAuth";
 
 const ADMIN_LINKS = [
   ["Overview", [["Dashboard", "/admin", LayoutDashboard], ["Products", "/admin/products", Package], ["Categories", "/admin/categories", Boxes], ["Inventory", "/admin/inventory", Activity], ["Orders", "/admin/orders", ClipboardList]]],
@@ -206,15 +213,33 @@ function Shell({ title, children }) {
   </div>;
 }
 
+function RequiredConsentCheckbox({ id, checked, onChange, label, formId, children }) {
+  return <div className="auth-legal-consent">
+    <input
+      id={id}
+      type="checkbox"
+      required
+      form={formId}
+      checked={checked}
+      aria-label={`${label} (required)`}
+      onChange={(event) => onChange(event.target.checked)}
+    />
+    <p><span className="auth-required-mark" aria-hidden="true">*</span>{children} <span className="auth-required-label">Required.</span></p>
+  </div>;
+}
+
 function AuthPage({ register = false, adminOnly = false }) {
   const { login, register: signUp, loginWithGoogle, loginWithFirebaseEmail, loginWithFirebasePhone, verifyEmail, logout } = useAuth();
   const role = adminOnly ? "admin" : "customer";
   const [adminMethod, setAdminMethod] = useState("email");
   const [form, setForm] = useState({});
   const [confirmPassword, setConfirmPassword] = useState("");
+  const [acceptedLegal, setAcceptedLegal] = useState(false);
+  const [confirmedAdult, setConfirmedAdult] = useState(false);
   const [adminPhone, setAdminPhone] = useState("");
   const [phoneCode, setPhoneCode] = useState("");
   const [phoneConfirmation, setPhoneConfirmation] = useState(null);
+  const [phoneResendCooldown, setPhoneResendCooldown] = useState(0);
   const [phoneNotice, setPhoneNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const [googleBusy, setGoogleBusy] = useState(false);
@@ -227,7 +252,16 @@ function AuthPage({ register = false, adminOnly = false }) {
   const phoneAuthRef = useRef(null);
   const phoneRecaptchaRef = useRef(null);
   const googleClientId = import.meta.env.VITE_GOOGLE_CLIENT_ID;
+  const googleConsentComplete = acceptedLegal && confirmedAdult;
   const put = (key, value) => setForm((current) => ({ ...current, [key]: value }));
+
+  useEffect(() => {
+    if (phoneResendCooldown === 0) return undefined;
+    const timer = window.setTimeout(() => {
+      setPhoneResendCooldown((remaining) => Math.max(remaining - 1, 0));
+    }, 1000);
+    return () => window.clearTimeout(timer);
+  }, [phoneResendCooldown]);
   function clearPhoneRecaptcha() {
     phoneVerifierRef.current?.clear();
     phoneVerifierRef.current = null;
@@ -238,17 +272,21 @@ function AuthPage({ register = false, adminOnly = false }) {
     phoneRecaptchaRef.current?.replaceChildren();
   }, []);
   function navigateAfterAuth(current, fallback) {
-    if (current?.role === "customer" && !current.phoneVerified) {
-      navigate("/verify-phone", { replace: true, state: { from: fallback, phone: current.phone || "" } });
-      return;
-    }
     if (current?.role === "customer" && !current.emailVerified) {
       navigate("/verify-email", { replace: true, state: { from: fallback } });
+      return;
+    }
+    if (current?.role === "customer" && !current.phoneVerified) {
+      navigate("/verify-phone", { replace: true, state: { from: fallback, phone: current.phone || "" } });
       return;
     }
     navigate(fallback, { replace: true });
   }
   googleCallbackRef.current = async (response) => {
+    if (!acceptedLegal || !confirmedAdult) {
+      setError("Please accept the store policies and confirm that you are at least 18 before continuing with Google.");
+      return;
+    }
     if (!response?.credential) {
       setError("Google did not return a sign-in credential. Please try again.");
       return;
@@ -312,6 +350,7 @@ function AuthPage({ register = false, adminOnly = false }) {
 
   async function sendAdminPhoneCode(event) {
     event.preventDefault();
+    if (phoneResendCooldown > 0) return;
     setError("");
     setPhoneNotice("");
     const normalizedPhone = adminPhone.replace(/\s/g, "");
@@ -332,8 +371,9 @@ function AuthPage({ register = false, adminOnly = false }) {
       phoneVerifierRef.current = verifier;
       const confirmation = await signInWithPhoneNumber(auth, normalizedPhone, verifier);
       setPhoneConfirmation(confirmation);
+      setPhoneResendCooldown(PHONE_RESEND_COOLDOWN_SECONDS);
       setPhoneCode("");
-      setPhoneNotice(`A verification code was sent to ${normalizedPhone}.`);
+      setPhoneNotice("Enter the six-digit verification code to continue.");
     } catch (reason) {
       clearPhoneRecaptcha();
       setError(firebasePhoneErrorMessage(reason));
@@ -347,7 +387,7 @@ function AuthPage({ register = false, adminOnly = false }) {
     setError("");
     setPhoneNotice("");
     if (!phoneConfirmation || !/^\d{6}$/.test(phoneCode.trim())) {
-      setError("Enter the six-digit code from the text message.");
+      setError("Enter the six-digit verification code.");
       return;
     }
     setBusy(true);
@@ -356,11 +396,10 @@ function AuthPage({ register = false, adminOnly = false }) {
       const firebaseIdToken = await credential.user.getIdToken();
       await phoneAuthRef.current?.signOut(phoneAuthRef.current.auth);
       clearPhoneRecaptcha();
-      setPhoneConfirmation(null);
       const current = await loginWithFirebasePhone(firebaseIdToken);
+      setPhoneConfirmation(null);
       navigateAfterAuth(current, location.state?.from || roleHome("admin"));
     } catch (reason) {
-      setPhoneConfirmation(null);
       setError(reason?.response ? messageOf(reason) : firebasePhoneErrorMessage(reason));
     } finally {
       setBusy(false);
@@ -370,6 +409,10 @@ function AuthPage({ register = false, adminOnly = false }) {
   async function submit(event) {
     event.preventDefault();
     setError("");
+    if (register && (!acceptedLegal || !confirmedAdult)) {
+      setError("Please accept the store policies and confirm that you are at least 18 before creating an account.");
+      return;
+    }
     if (register && form.password !== confirmPassword) {
       setError("The passwords do not match.");
       return;
@@ -428,7 +471,8 @@ function AuthPage({ register = false, adminOnly = false }) {
       </div>
     </header>
     <main className="auth-main">
-      <section className="auth-card">
+      <section className={`auth-card${register ? " auth-card-signup" : ""}`}>
+        {register && <AccountSetupProgress currentStep={1} />}
         <div className="auth-card-intro">
           <span className="auth-card-mark" aria-hidden="true">NK</span>
           <h1>{register ? "Create your account" : adminOnly ? "Administrator sign in" : "Welcome back"}</h1>
@@ -443,20 +487,31 @@ function AuthPage({ register = false, adminOnly = false }) {
             {!phoneConfirmation
               ? <form className="auth-form" onSubmit={sendAdminPhoneCode}>
                 <label className="field auth-field-full"><span>Administrator phone number</span><input autoComplete="tel" inputMode="tel" type="tel" value={adminPhone} onChange={(event) => setAdminPhone(event.target.value)} placeholder="+977 98XXXXXXXX" disabled={busy} required /></label>
-                <p className="auth-google-note">Firebase will send a one-time sign-in code by SMS. Message and data rates may apply.</p>
+                <p className="auth-google-note">Use the phone number associated with your administrator account.</p>
                 {error && <div className="auth-error" role="alert">{error}</div>}
-                <Button type="submit" className="auth-submit" disabled={busy || !firebasePhoneAuthConfigured}>{busy ? "Sending code..." : "Send sign-in code"}</Button>
+                <Button type="submit" className="auth-submit" disabled={busy || !firebasePhoneAuthConfigured || phoneResendCooldown > 0}>
+                  {busy ? "Sending code..." : phoneResendCooldown > 0 ? `Resend in ${phoneResendCooldown}s` : "Send sign-in code"}
+                </Button>
               </form>
               : <form className="auth-form" onSubmit={submitAdminPhoneCode}>
                 <p className="auth-phone-notice" role="status">{phoneNotice}</p>
                 <label className="field auth-field-full"><span>Six-digit verification code</span><input autoComplete="one-time-code" inputMode="numeric" pattern="[0-9]{6}" maxLength={6} value={phoneCode} onChange={(event) => setPhoneCode(event.target.value.replace(/\D/g, "").slice(0, 6))} placeholder="123456" disabled={busy} required /></label>
                 {error && <div className="auth-error" role="alert">{error}</div>}
                 <Button type="submit" className="auth-submit" disabled={busy || phoneCode.length !== 6}>{busy ? "Signing in..." : "Verify and sign in"}</Button>
-                <Button type="button" variant="secondary" disabled={busy || !firebasePhoneAuthConfigured} onClick={sendAdminPhoneCode}>Send a new code</Button>
+                <Button type="button" variant="secondary" disabled={busy || !firebasePhoneAuthConfigured || phoneResendCooldown > 0} onClick={sendAdminPhoneCode}>
+                  {phoneResendCooldown > 0 ? `Resend in ${phoneResendCooldown}s` : "Send a new code"}
+                </Button>
+                <Button type="button" variant="secondary" disabled={busy} onClick={() => {
+                  clearPhoneRecaptcha();
+                  setPhoneConfirmation(null);
+                  setPhoneCode("");
+                  setPhoneNotice("");
+                  setError("");
+                }}>Change phone number</Button>
               </form>}
-            {!firebasePhoneAuthConfigured && <p className="auth-google-note phone-verification-config" role="status">Phone sign-in needs your Firebase web app config: API key, Auth domain, project ID and app ID.</p>}
+            {!firebasePhoneAuthConfigured && <p className="auth-google-note phone-verification-config" role="status">Phone sign-in is currently unavailable. Please try another sign-in method or contact support.</p>}
             <div className="firebase-recaptcha-container" ref={phoneRecaptchaRef} />
-          </> : <form className="auth-form" onSubmit={submit}>
+          </> : <form id={register ? "signup-form" : undefined} className="auth-form" onSubmit={submit}>
             <div className="auth-fields-grid">
               {register && <label className="field"><span>Full name</span><input required autoComplete="name" value={form.name || ""} onChange={(e) => put("name", e.target.value)} placeholder="Your full name" minLength={2} /></label>}
               <label className={`field${register ? "" : " auth-field-full"}`}><span>Email address</span><input required type="email" autoComplete="email" value={form.email || ""} onChange={(e) => put("email", e.target.value)} placeholder="you@example.com" /></label>
@@ -471,9 +526,49 @@ function AuthPage({ register = false, adminOnly = false }) {
           {!adminOnly && <>
             <div className="auth-divider"><span>or continue with</span></div>
             {googleClientId
-              ? <div className={`auth-google-button${googleBusy ? " is-busy" : ""}`} ref={googleButtonRef} aria-busy={googleBusy} />
+              ? <>
+                <div className="auth-google-gate">
+                  <div
+                    className={`auth-google-button${googleBusy ? " is-busy" : ""}${googleConsentComplete ? "" : " is-gated"}`}
+                    ref={googleButtonRef}
+                    aria-busy={googleBusy}
+                    aria-hidden={!googleConsentComplete}
+                  />
+                  {!googleConsentComplete && <button
+                    type="button"
+                    className="auth-google-disabled"
+                    disabled
+                    aria-describedby="google-consent-required"
+                  >Continue with Google</button>}
+                </div>
+                {!googleConsentComplete && <p id="google-consent-required" className="auth-google-note" role="status">{register ? "Complete the required confirmations before creating an account or continuing with Google." : "To continue with Google, please complete the required confirmations below."}</p>}
+              </>
               : <p className="auth-google-note" role="status">Google sign-in will be available after setup.</p>}
           </>}
+          {!adminOnly && (register || googleClientId) && <div className="auth-legal-consents">
+            <RequiredConsentCheckbox
+              id={register ? "signup-legal-consent" : "google-legal-consent"}
+              formId={register ? "signup-form" : undefined}
+              checked={acceptedLegal}
+              onChange={setAcceptedLegal}
+              label="Agree to the Terms and Conditions and acknowledge the Privacy Policy"
+            >
+              {register ? <>
+                I agree to the <Link to="/terms-and-conditions" target="_blank" rel="noopener noreferrer">Terms and Conditions</Link> and acknowledge the <Link to="/privacy-policy" target="_blank" rel="noopener noreferrer">Privacy Policy</Link>. This applies to email and Google sign-up.
+              </> : <>
+                By continuing with Google, I agree to the <Link to="/terms-and-conditions" target="_blank" rel="noopener noreferrer">Terms and Conditions</Link> and acknowledge the <Link to="/privacy-policy" target="_blank" rel="noopener noreferrer">Privacy Policy</Link>. This applies if this Google sign-in creates a new account.
+              </>}
+            </RequiredConsentCheckbox>
+            <RequiredConsentCheckbox
+              id={register ? "signup-age-confirmation" : "google-age-confirmation"}
+              formId={register ? "signup-form" : undefined}
+              checked={confirmedAdult}
+              onChange={setConfirmedAdult}
+              label="Confirm that I am at least 18 years old"
+            >
+              I confirm that I am at least 18 years old.{!register && " This applies if this Google sign-in creates a new account."}
+            </RequiredConsentCheckbox>
+          </div>}
           {!adminOnly && <p className="auth-card-footer">{register ? "Already have an account?" : "Don't have an account yet?"} <Link to={register ? "/login" : "/register"}>{register ? "Sign in" : "Create account"}</Link></p>}
         </div>
       </section>
@@ -1418,15 +1513,15 @@ function RouteShell({ title, children }) { return <Shell title={title}>{children
 export default function App() {
   const { user, ready } = useAuth();
   const location = useLocation();
-  const verificationAllowed = ["/login", "/register", "/forgot-password", "/admin/login", "/admin/forgot-password", "/verify-phone", "/verify-email"].includes(location.pathname);
-  const needsPhoneVerification = ready && user?.role === "customer" && !user.phoneVerified && !verificationAllowed;
-  const needsEmailVerification = ready && user?.role === "customer" && user.phoneVerified && !user.emailVerified && !verificationAllowed;
+  const verificationAllowed = ["/login", "/register", "/forgot-password", "/admin/login", "/admin/forgot-password", "/verify-phone", "/verify-email", "/privacy-policy", "/terms-and-conditions"].includes(location.pathname);
+  const needsEmailVerification = ready && user?.role === "customer" && !user.emailVerified && !verificationAllowed;
+  const needsPhoneVerification = ready && user?.role === "customer" && user.emailVerified && !user.phoneVerified && !verificationAllowed;
   return <>
   <ScrollManager/>
-  {needsPhoneVerification
-    ? <Navigate to="/verify-phone" replace state={{ from: location.pathname }} />
-    : needsEmailVerification
-      ? <Navigate to="/verify-email" replace state={{ from: location.pathname }} />
+  {needsEmailVerification
+    ? <Navigate to="/verify-email" replace state={{ from: location.pathname }} />
+    : needsPhoneVerification
+      ? <Navigate to="/verify-phone" replace state={{ from: location.pathname, phone: user.phone || "" }} />
       : <Routes>
     <Route path="/login" element={<AuthPage/>}/><Route path="/register" element={<AuthPage register/>}/>
     <Route path="/forgot-password" element={<ForgotPasswordPage/>}/>
@@ -1438,6 +1533,8 @@ export default function App() {
       <Route index element={<Navigate to="/products" replace/>}/>
       <Route path="home" element={<StoreHome/>}/>
       <Route path="about" element={<StoreAbout/>}/>
+      <Route path="privacy-policy" element={<PrivacyPolicyPage/>}/>
+      <Route path="terms-and-conditions" element={<TermsAndConditionsPage/>}/>
       <Route path="products" element={<StoreCatalog/>}/>
       <Route path="products/:id" element={<StoreProductDetail/>}/>
       <Route path="collections/:collection" element={<StoreCatalog/>}/>

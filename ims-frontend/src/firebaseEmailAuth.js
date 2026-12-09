@@ -9,7 +9,7 @@ const firebaseConfig = {
 
 async function loadFirebaseEmailAuth() {
   if (!Object.values(firebaseConfig).every((value) => typeof value === "string" && value.trim())) {
-    throw new Error("Firebase email verification is not configured. Add the Firebase web app settings to the frontend environment.");
+    throw new Error("Email verification is currently unavailable. Please try again later.");
   }
   const cdn = `https://www.gstatic.com/firebasejs/${FIREBASE_SDK_VERSION}`;
   const [appSdk, authSdk] = await Promise.all([
@@ -78,18 +78,17 @@ export async function signOutFirebaseEmailUser() {
 
 export function firebaseEmailErrorMessage(error) {
   const messages = {
-    "auth/operation-not-allowed": "Email/password sign-in is not enabled in Firebase Authentication.",
-    "auth/unauthorized-domain": "This website domain is not authorized in Firebase Authentication.",
-    "auth/user-not-found": "The email or password did not match a Firebase account.",
-    "auth/email-already-in-use": "That email is already in use by a different Firebase account.",
-    "auth/weak-password": "Choose a password with at least six characters for Firebase.",
+    "auth/operation-not-allowed": "Email sign-in is currently unavailable. Please try again later.",
+    "auth/unauthorized-domain": "Email verification is currently unavailable. Please contact support.",
+    "auth/user-not-found": "The email or password is incorrect.",
+    "auth/email-already-in-use": "This email address is already associated with an account.",
+    "auth/weak-password": "Choose a password with at least six characters.",
     "auth/invalid-email": "Enter a valid email address.",
-    "auth/invalid-credential": "The email or password did not match the Firebase account.",
-    "auth/invalid-login-credentials": "The email or password did not match the Firebase account.",
-    "auth/network-request-failed": "Firebase could not connect. Check your internet connection and try again.",
+    "auth/invalid-credential": "The email or password is incorrect.",
+    "auth/invalid-login-credentials": "The email or password is incorrect.",
+    "auth/network-request-failed": "Could not connect. Check your internet connection and try again.",
     "auth/too-many-requests": "Too many verification attempts. Wait a while before trying again.",
   };
   if (messages[error?.code]) return messages[error.code];
-  if (error?.code) return `Firebase returned ${error.code}. Check the Firebase Authentication settings and try again.`;
-  return error?.message || "Firebase email verification failed. Please try again.";
+  return "Email verification couldn't be completed. Please try again.";
 }

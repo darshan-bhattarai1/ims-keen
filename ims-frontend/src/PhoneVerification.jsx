@@ -3,7 +3,13 @@ import { Link, Navigate, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "./auth";
 import { Button, Spinner } from "./components";
 import { messageOf } from "./api";
-import { firebasePhoneAuthConfigured, firebasePhoneErrorMessage, loadFirebasePhoneAuth } from "./firebasePhoneAuth";
+import AccountSetupProgress from "./AccountSetupProgress";
+import {
+  firebasePhoneAuthConfigured,
+  firebasePhoneErrorMessage,
+  loadFirebasePhoneAuth,
+  PHONE_RESEND_COOLDOWN_SECONDS,
+} from "./firebasePhoneAuth";
 
 export default function PhoneVerificationPage() {
   const { user, ready, verifyPhone, logout } = useAuth();
@@ -13,6 +19,7 @@ export default function PhoneVerificationPage() {
   const [code, setCode] = useState("");
   const [confirmation, setConfirmation] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [resendCooldown, setResendCooldown] = useState(0);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const verifierRef = useRef(null);
@@ -26,10 +33,19 @@ export default function PhoneVerificationPage() {
     recaptchaRef.current?.replaceChildren();
   }
 
+  useEffect(() => {
+    if (resendCooldown === 0) return undefined;
+    const timer = window.setTimeout(() => {
+      setResendCooldown((remaining) => Math.max(remaining - 1, 0));
+    }, 1000);
+    return () => window.clearTimeout(timer);
+  }, [resendCooldown]);
+
   useEffect(() => () => clearRecaptcha(), []);
 
   if (!ready) return <Spinner />;
   if (!user || user.role !== "customer") return <Navigate to="/login" replace state={{ from: "/verify-phone" }} />;
+  if (!user.emailVerified) return <Navigate to="/verify-email" replace state={{ from: location.state?.from || "/shop" }} />;
   if (user.phoneVerified && !location.state?.allowReverify) return <Navigate to={location.state?.from || "/shop"} replace />;
 
   const destination = typeof location.state?.from === "string" && location.state.from.startsWith("/")
@@ -38,10 +54,11 @@ export default function PhoneVerificationPage() {
 
   async function sendCode(event) {
     event.preventDefault();
+    if (resendCooldown > 0) return;
     setError("");
     setNotice("");
     if (!firebaseConfigured) {
-      setError("Firebase phone verification is not configured yet. Add the Firebase web app settings to the frontend environment.");
+      setError("Phone verification is currently unavailable. Please try again later or contact support.");
       return;
     }
     const normalizedPhone = phone.replace(/\s/g, "");
@@ -63,8 +80,9 @@ export default function PhoneVerificationPage() {
       verifierRef.current = verifier;
       const result = await signInWithPhoneNumber(auth, normalizedPhone, verifier);
       setConfirmation(result);
+      setResendCooldown(PHONE_RESEND_COOLDOWN_SECONDS);
       setCode("");
-      setNotice(`A verification code was sent to ${normalizedPhone}.`);
+      setNotice("Enter the six-digit verification code to continue.");
     } catch (firebaseError) {
       clearRecaptcha();
       setError(firebasePhoneErrorMessage(firebaseError));
@@ -78,7 +96,7 @@ export default function PhoneVerificationPage() {
     setError("");
     setNotice("");
     if (!confirmation || !/^\d{6}$/.test(code.trim())) {
-      setError("Enter the six-digit code from the text message.");
+      setError("Enter the six-digit verification code.");
       return;
     }
     setBusy(true);
@@ -87,11 +105,10 @@ export default function PhoneVerificationPage() {
       const firebaseIdToken = await credential.user.getIdToken();
       await authRef.current?.signOut(authRef.current.auth);
       clearRecaptcha();
-      setConfirmation(null);
       await verifyPhone(firebaseIdToken);
+      setConfirmation(null);
       navigate(destination, { replace: true });
     } catch (verificationError) {
-      setConfirmation(null);
       setError(verificationError?.response
         ? messageOf(verificationError)
         : firebasePhoneErrorMessage(verificationError));
@@ -115,6 +132,7 @@ export default function PhoneVerificationPage() {
     </header>
     <main className="auth-main">
       <section className="auth-card phone-verification-card">
+        <AccountSetupProgress currentStep={3} />
         <div className="auth-card-intro">
           <span className="auth-card-mark" aria-hidden="true">NK</span>
           <h1>Verify your phone number</h1>
@@ -127,9 +145,11 @@ export default function PhoneVerificationPage() {
                 <span>Mobile number</span>
                 <input autoComplete="tel" inputMode="tel" type="tel" value={phone} onChange={(event) => setPhone(event.target.value)} placeholder="+977 98XXXXXXXX" disabled={busy} required />
               </label>
-              <p className="auth-google-note">Firebase will send a one-time code by SMS. Message and data rates may apply.</p>
+              <p className="auth-google-note">Confirm your number with a one-time verification code.</p>
               {error && <div className="auth-error" role="alert">{error}</div>}
-              <Button type="submit" className="auth-submit" disabled={busy || !firebaseConfigured}>{busy ? "Sending code..." : "Send verification code"}</Button>
+              <Button type="submit" className="auth-submit" disabled={busy || !firebaseConfigured || resendCooldown > 0}>
+                {busy ? "Sending code..." : resendCooldown > 0 ? `Resend in ${resendCooldown}s` : "Send verification code"}
+              </Button>
             </form>
             : <form className="auth-form" onSubmit={confirmCode}>
               <p className="auth-phone-notice" role="status">{notice}</p>
@@ -139,9 +159,18 @@ export default function PhoneVerificationPage() {
               </label>
               {error && <div className="auth-error" role="alert">{error}</div>}
               <Button type="submit" className="auth-submit" disabled={busy || code.length !== 6}>{busy ? "Verifying..." : "Verify phone number"}</Button>
-              <Button type="button" variant="secondary" disabled={busy} onClick={sendCode}>Send a new code</Button>
+              <Button type="button" variant="secondary" disabled={busy || resendCooldown > 0} onClick={sendCode}>
+                {resendCooldown > 0 ? `Resend in ${resendCooldown}s` : "Send a new code"}
+              </Button>
+              <Button type="button" variant="secondary" disabled={busy} onClick={() => {
+                clearRecaptcha();
+                setConfirmation(null);
+                setCode("");
+                setNotice("");
+                setError("");
+              }}>Change phone number</Button>
             </form>}
-          {!firebaseConfigured && <p className="auth-google-note phone-verification-config" role="status">Phone verification needs your Firebase web app config: API key, Auth domain, project ID and app ID.</p>}
+          {!firebaseConfigured && <p className="auth-google-note phone-verification-config" role="status">Phone verification is currently unavailable. Please try again later or contact support.</p>}
           {!error && notice && !confirmation && <p className="auth-phone-notice" role="status">{notice}</p>}
           <div className="firebase-recaptcha-container" ref={recaptchaRef} />
           <p className="auth-card-footer"><button type="button" className="auth-signout-link" onClick={signOutCustomer}>Sign out</button></p>

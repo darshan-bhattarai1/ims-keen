@@ -16,3 +16,5 @@ ims-backend/uploads/
 ims-backend/.data/
 ims-frontend/uploads/
 ims-frontend/.data/
+.vercel
+.env*

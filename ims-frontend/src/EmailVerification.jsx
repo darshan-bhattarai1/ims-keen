@@ -3,6 +3,7 @@ import { Link, Navigate, useLocation, useNavigate } from "react-router-dom";
 import { messageOf } from "./api";
 import { useAuth } from "./auth";
 import { Button, Spinner } from "./components";
+import AccountSetupProgress from "./AccountSetupProgress";
 import {
   firebaseEmailErrorMessage,
   getFirebaseEmailUser,
@@ -34,8 +35,12 @@ export default function EmailVerificationPage() {
     setError("");
     try {
       const firebaseIdToken = await account.getIdToken(true);
-      await verifyEmail(firebaseIdToken);
-      navigate(destination, { replace: true });
+      const current = await verifyEmail(firebaseIdToken);
+      if (!current.phoneVerified) {
+        navigate("/verify-phone", { replace: true, state: { from: destination, phone: current.phone || "" } });
+      } else {
+        navigate(destination, { replace: true });
+      }
     } catch (verificationError) {
       syncedRef.current = false;
       setError(verificationError?.response ? messageOf(verificationError) : firebaseEmailErrorMessage(verificationError));
@@ -63,7 +68,7 @@ export default function EmailVerificationPage() {
 
   if (!ready) return <Spinner />;
   if (!user || user.role !== "customer") return <Navigate to="/login" replace state={{ from: "/verify-email" }} />;
-  if (!user.phoneVerified) return <Navigate to="/verify-phone" replace state={{ from: destination }} />;
+  if (user.emailVerified && !user.phoneVerified) return <Navigate to="/verify-phone" replace state={{ from: destination, phone: user.phone || "" }} />;
   if (user.emailVerified) return <Navigate to={destination} replace />;
 
   const hasMatchingFirebaseUser = firebaseUser?.email?.toLowerCase() === user.email.toLowerCase();
@@ -105,13 +110,13 @@ export default function EmailVerificationPage() {
     try {
       let account = hasMatchingFirebaseUser ? firebaseUser : await getFirebaseEmailUser();
       if (!account || account.email.toLowerCase() !== user.email.toLowerCase()) {
-        setError("Sign in to the matching Firebase email account to check verification.");
+        setError("Sign in to the email account you're verifying, then check again.");
         return;
       }
       account = await refreshFirebaseEmailUser(account);
       setFirebaseUser(account);
       if (!account.emailVerified) {
-        setNotice("Firebase has not confirmed this email yet. Open the link in your inbox and check again.");
+        setNotice("This email address hasn't been verified yet. Open the link in your inbox, then check again.");
         return;
       }
       await completeVerification(account);
@@ -142,6 +147,7 @@ export default function EmailVerificationPage() {
     </header>
     <main className="auth-main">
       <section className="auth-card email-verification-card">
+        <AccountSetupProgress currentStep={2} />
         <div className="auth-card-intro">
           <span className="auth-card-mark" aria-hidden="true">NK</span>
           <h1>Verify your email address</h1>
@@ -157,7 +163,7 @@ export default function EmailVerificationPage() {
               <span>Account password</span>
               <input type="password" autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} disabled={busy} required />
             </label>}
-            <p className="auth-google-note">Check your inbox for Firebase’s verification link, or resend it below.</p>
+            <p className="auth-google-note">Check your inbox for the verification link, or resend it below.</p>
             {error && <div className="auth-error" role="alert">{error}</div>}
             {notice && <p className="auth-phone-notice" role="status">{notice}</p>}
             <Button type="submit" className="auth-submit" disabled={busy || (!hasMatchingFirebaseUser && !password)}>{busy ? "Please wait..." : "Send verification email"}</Button>

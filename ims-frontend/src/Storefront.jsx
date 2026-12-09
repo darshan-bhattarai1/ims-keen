@@ -357,7 +357,7 @@ export function StoreLayout() {
       </div>
       <div className="store-footer-bottom">
         <span>© {new Date().getFullYear()} NK Gupta Stores · Kitchen essentials for every home</span>
-        <div><Link to="/about">About &amp; FAQs</Link><Link to="/my-orders">Order history</Link></div>
+        <div><Link to="/about">About &amp; FAQs</Link><Link to="/privacy-policy">Privacy Policy</Link><Link to="/terms-and-conditions">Terms and Conditions</Link><Link to="/my-orders">Order history</Link></div>
       </div>
     </footer>
   </div>;
