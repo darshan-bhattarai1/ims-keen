@@ -1,10 +1,21 @@
 const GoogleStrategy = require('passport-google-oauth20').Strategy;
 const { findOrCreateGoogleCustomer } = require('../services/googleAccountService');
 
+const PRODUCTION_GOOGLE_CALLBACK_URL = 'https://nk-gupta-stores-api.vercel.app/api/auth/google/callback';
+const LOCAL_CALLBACK_URL = /^https?:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?(?:\/|$)/i;
+
+function googleCallbackUrl() {
+  const callbackUrl = process.env.GOOGLE_CALLBACK_URL?.trim();
+  if (process.env.NODE_ENV === 'production' && LOCAL_CALLBACK_URL.test(callbackUrl || '')) {
+    return PRODUCTION_GOOGLE_CALLBACK_URL;
+  }
+  return callbackUrl;
+}
+
 function googleOAuthConfigured() {
   return Boolean(process.env.GOOGLE_CLIENT_ID
     && process.env.GOOGLE_CLIENT_SECRET
-    && process.env.GOOGLE_CALLBACK_URL);
+    && googleCallbackUrl());
 }
 
 function configurePassport(passport) {
@@ -12,7 +23,7 @@ function configurePassport(passport) {
   passport.use('google', new GoogleStrategy({
     clientID: process.env.GOOGLE_CLIENT_ID,
     clientSecret: process.env.GOOGLE_CLIENT_SECRET,
-    callbackURL: process.env.GOOGLE_CALLBACK_URL,
+    callbackURL: googleCallbackUrl(),
     scope: ['profile', 'email'],
     state: true,
     pkce: 'S256',

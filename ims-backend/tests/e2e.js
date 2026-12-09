@@ -71,6 +71,7 @@ async function testGooglePassportConfiguration() {
   const originalClientId = process.env.GOOGLE_CLIENT_ID;
   const originalClientSecret = process.env.GOOGLE_CLIENT_SECRET;
   const originalCallbackUrl = process.env.GOOGLE_CALLBACK_URL;
+  const originalNodeEnv = process.env.NODE_ENV;
   delete process.env.GOOGLE_CLIENT_ID;
   delete process.env.GOOGLE_CLIENT_SECRET;
   delete process.env.GOOGLE_CALLBACK_URL;
@@ -87,6 +88,16 @@ async function testGooglePassportConfiguration() {
     assert.ok(strategy, 'Passport should register the Google OAuth strategy');
     assert.equal(strategy._pkceMethod, 'S256', 'The authorization flow should use PKCE');
     assert.equal(strategy._stateStore.constructor.name, 'PKCESessionStore', 'OAuth state should be session-bound');
+    assert.equal(strategy._callbackURL, 'http://localhost:5055/api/auth/google/callback');
+
+    process.env.NODE_ENV = 'production';
+    const productionPassport = new Passport();
+    configurePassport(productionPassport);
+    assert.equal(
+      productionPassport._strategy('google')._callbackURL,
+      'https://nk-gupta-stores-api.vercel.app/api/auth/google/callback',
+      'Production must not send localhost as the Google callback URL',
+    );
   } finally {
     if (originalClientId === undefined) delete process.env.GOOGLE_CLIENT_ID;
     else process.env.GOOGLE_CLIENT_ID = originalClientId;
@@ -94,6 +105,8 @@ async function testGooglePassportConfiguration() {
     else process.env.GOOGLE_CLIENT_SECRET = originalClientSecret;
     if (originalCallbackUrl === undefined) delete process.env.GOOGLE_CALLBACK_URL;
     else process.env.GOOGLE_CALLBACK_URL = originalCallbackUrl;
+    if (originalNodeEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = originalNodeEnv;
   }
 }
 
