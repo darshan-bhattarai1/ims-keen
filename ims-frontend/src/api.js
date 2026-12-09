@@ -1,6 +1,15 @@
 import axios from "axios";
 
-const api = axios.create({ baseURL: import.meta.env.VITE_API_URL || "http://localhost:5055/api" });
+const configuredApiUrl = import.meta.env.VITE_API_URL?.trim();
+const productionApiUrl = "https://nk-gupta-stores-api.vercel.app/api";
+const localApiUrl = "http://localhost:5055/api";
+const isLocalApiUrl = /^https?:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?(?:\/|$)/i.test(configuredApiUrl || "");
+export const apiBaseUrl = import.meta.env.PROD && (!configuredApiUrl || isLocalApiUrl)
+  ? productionApiUrl
+  : configuredApiUrl || localApiUrl;
+export const apiOrigin = apiBaseUrl.replace(/\/api\/?$/, "");
+
+const api = axios.create({ baseURL: apiBaseUrl });
 api.interceptors.request.use((config) => {
   const token = localStorage.getItem("ims-token");
   if (token) config.headers.Authorization = `Bearer ${token}`;

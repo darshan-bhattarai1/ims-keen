@@ -6,7 +6,7 @@ import {
   MapPin, Menu, Package, Plus, Printer, Search, Settings, ShoppingBag, ShoppingCart, Star, Truck, Users, X
 } from "lucide-react";
 import { Area, AreaChart, CartesianGrid, Cell, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import api, { messageOf } from "./api";
+import api, { apiOrigin, messageOf } from "./api";
 import { useAuth } from "./auth";
 import { Button, DataTable, EmptyState, Modal, SearchBox, Spinner, StatCard, StatusBadge, Toast, money, useToast } from "./components";
 import { StoreAbout, StoreCatalog, StoreCampaigns, StoreCategories, StoreHome, StoreLayout, StoreProductDetail, cartItems, saveCart } from "./Storefront";
@@ -56,7 +56,6 @@ const variantName = (item) => {
   const details = Object.values(attributes).filter((value) => value !== "" && value != null).map(String);
   return [label, ...details.filter((value) => !label.toLowerCase().includes(value.toLowerCase()))].filter(Boolean).join(", ");
 };
-const apiOrigin = (import.meta.env.VITE_API_URL || "http://localhost:5055/api").replace(/\/api\/?$/, "");
 const FALLBACK_IMAGE = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180" viewBox="0 0 320 180"><rect width="320" height="180" fill="#f3f4f6"/><path d="M126 111h68l-8-42h-52z" fill="#d1d5db"/><path d="M144 69V50h32v19" fill="none" stroke="#9ca3af" stroke-width="5"/><text x="160" y="146" text-anchor="middle" fill="#6b7280" font-family="Arial" font-size="12">NK Gupta Stores</text></svg>')}`;
 const productImage = (product) => {
   const image = product?.images?.[0] || product?.imageUrl || product?.image || "";

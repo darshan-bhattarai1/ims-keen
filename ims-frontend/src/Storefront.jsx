@@ -1,12 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, NavLink, Outlet, useLocation, useNavigate, useOutletContext, useParams, useSearchParams } from "react-router-dom";
 import { ArrowRight, BadgeCheck, ChevronLeft, ChevronRight, ClipboardList, CookingPot, Flame, Gauge, Headset, Heart, LayoutGrid, MapPin, MessageCircle, Package, Phone, RotateCcw, Search, Share2, ShieldCheck, ShoppingCart, SlidersHorizontal, Sparkles, Star, Store, UserRound, Utensils, X } from "lucide-react";
-import api, { messageOf } from "./api";
+import api, { apiOrigin, messageOf } from "./api";
 import { useAuth } from "./auth";
 import { Button, EmptyState, Spinner, StatusBadge, Toast, money, useToast } from "./components";
 import kitchenShowcase from "./kitchen-showcase.svg";
 
-const apiOrigin = (import.meta.env.VITE_API_URL || "http://localhost:5055/api").replace(/\/api\/?$/, "");
 const imageOf = (item) => {
   const image = item?.images?.[0] || item?.imageUrl || item?.image || "";
   return image.startsWith("/") ? `${apiOrigin}${image}` : image;
