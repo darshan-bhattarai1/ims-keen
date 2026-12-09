@@ -274,13 +274,12 @@ function Shell({ title, children }) {
   </div>;
 }
 
-function RequiredConsentCheckbox({ id, checked, onChange, label, formId, children }) {
+function RequiredConsentCheckbox({ id, checked, onChange, label, children }) {
   return <div className="auth-legal-consent">
     <input
       id={id}
       type="checkbox"
       required
-      form={formId}
       checked={checked}
       aria-label={`${label} (required)`}
       onChange={(event) => onChange(event.target.checked)}
@@ -474,6 +473,28 @@ function AuthPage({ register = false, adminOnly = false }) {
       else navigate("/login", { replace: true });
     } catch (e) { setError(messageOf(e)); } finally { setBusy(false); }
   }
+  const legalConsents = <div className="auth-legal-consents">
+    <RequiredConsentCheckbox
+      id={register ? "signup-legal-consent" : "google-legal-consent"}
+      checked={acceptedLegal}
+      onChange={setAcceptedLegal}
+      label="Agree to the Terms and Conditions and acknowledge the Privacy Policy"
+    >
+      {register ? <>
+        I agree to the <Link to="/terms-and-conditions" target="_blank" rel="noopener noreferrer">Terms and Conditions</Link> and acknowledge the <Link to="/privacy-policy" target="_blank" rel="noopener noreferrer">Privacy Policy</Link>. This applies to email and Google sign-up.
+      </> : <>
+        By continuing with Google, I agree to the <Link to="/terms-and-conditions" target="_blank" rel="noopener noreferrer">Terms and Conditions</Link> and acknowledge the <Link to="/privacy-policy" target="_blank" rel="noopener noreferrer">Privacy Policy</Link>. This applies if this Google sign-in creates a new account.
+      </>}
+    </RequiredConsentCheckbox>
+    <RequiredConsentCheckbox
+      id={register ? "signup-age-confirmation" : "google-age-confirmation"}
+      checked={confirmedAdult}
+      onChange={setConfirmedAdult}
+      label="Confirm that I am at least 18 years old"
+    >
+      I confirm that I am at least 18 years old.{!register && " This applies if this Google sign-in creates a new account."}
+    </RequiredConsentCheckbox>
+  </div>;
   return <div className={`auth-page${adminOnly ? " auth-page-admin" : ""}`}>
     <header className="auth-header">
       <Link to="/home" className="auth-brand-link">
@@ -534,46 +555,33 @@ function AuthPage({ register = false, adminOnly = false }) {
             </div>
             {error && <div className="auth-error" role="alert">{error}</div>}
             {!register && <div className="auth-forgot-link"><Link to={adminOnly ? "/admin/forgot-password" : "/forgot-password"}>Forgot password?</Link></div>}
-            <Button type="submit" disabled={busy || googleBusy} className="auth-submit">{busy ? "Please wait..." : register ? "Create account" : "Sign in"}</Button>
+            {register && <>
+              {legalConsents}
+              {!googleConsentComplete && <p id="signup-consent-required" className="auth-google-note" role="status">Complete the required confirmations before creating an account or continuing with Google.</p>}
+            </>}
+            <Button
+              type="submit"
+              disabled={busy || googleBusy}
+              className="auth-submit"
+              aria-describedby={register && !googleConsentComplete ? "signup-consent-required" : undefined}
+            >{busy ? "Please wait..." : register ? "Create account" : "Sign in"}</Button>
           </form>}
           {!register && new URLSearchParams(location.search).get("passwordReset") === "1" && <p className="auth-reset-notice" role="status">Your password was reset. Sign in with your new password.</p>}
           {!adminOnly && <>
             <div className="auth-divider"><span>or continue with</span></div>
+            {!register && legalConsents}
+            {!register && !googleConsentComplete && <p id="google-consent-required" className="auth-google-note" role="status">To continue with Google, please complete the required confirmations above.</p>}
             <div className="auth-google-gate">
               <button
                 type="button"
                 className={`auth-google-disabled${googleBusy ? " is-busy" : ""}`}
                 disabled={googleBusy || !googleConsentComplete}
+                aria-describedby={!register && !googleConsentComplete ? "google-consent-required" : undefined}
                 onClick={startGoogleAuth}
                 aria-busy={googleBusy}
               >{googleBusy ? "Connecting to Google..." : "Continue with Google"}</button>
             </div>
-            {!googleConsentComplete && <p id="google-consent-required" className="auth-google-note" role="status">{register ? "Complete the required confirmations before creating an account or continuing with Google." : "To continue with Google, please complete the required confirmations below."}</p>}
           </>}
-          {!adminOnly && <div className="auth-legal-consents">
-            <RequiredConsentCheckbox
-              id={register ? "signup-legal-consent" : "google-legal-consent"}
-              formId={register ? "signup-form" : undefined}
-              checked={acceptedLegal}
-              onChange={setAcceptedLegal}
-              label="Agree to the Terms and Conditions and acknowledge the Privacy Policy"
-            >
-              {register ? <>
-                I agree to the <Link to="/terms-and-conditions" target="_blank" rel="noopener noreferrer">Terms and Conditions</Link> and acknowledge the <Link to="/privacy-policy" target="_blank" rel="noopener noreferrer">Privacy Policy</Link>. This applies to email and Google sign-up.
-              </> : <>
-                By continuing with Google, I agree to the <Link to="/terms-and-conditions" target="_blank" rel="noopener noreferrer">Terms and Conditions</Link> and acknowledge the <Link to="/privacy-policy" target="_blank" rel="noopener noreferrer">Privacy Policy</Link>. This applies if this Google sign-in creates a new account.
-              </>}
-            </RequiredConsentCheckbox>
-            <RequiredConsentCheckbox
-              id={register ? "signup-age-confirmation" : "google-age-confirmation"}
-              formId={register ? "signup-form" : undefined}
-              checked={confirmedAdult}
-              onChange={setConfirmedAdult}
-              label="Confirm that I am at least 18 years old"
-            >
-              I confirm that I am at least 18 years old.{!register && " This applies if this Google sign-in creates a new account."}
-            </RequiredConsentCheckbox>
-          </div>}
           {!adminOnly && <p className="auth-card-footer">{register ? "Already have an account?" : "Don't have an account yet?"} <Link to={register ? "/login" : "/register"}>{register ? "Sign in" : "Create account"}</Link></p>}
         </div>
       </section>

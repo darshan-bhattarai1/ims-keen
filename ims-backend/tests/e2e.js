@@ -71,6 +71,7 @@ async function testGooglePassportConfiguration() {
   const originalClientId = process.env.GOOGLE_CLIENT_ID;
   const originalClientSecret = process.env.GOOGLE_CLIENT_SECRET;
   const originalCallbackUrl = process.env.GOOGLE_CALLBACK_URL;
+  const originalClientOrigin = process.env.CLIENT_ORIGIN;
   const originalNodeEnv = process.env.NODE_ENV;
   delete process.env.GOOGLE_CLIENT_ID;
   delete process.env.GOOGLE_CLIENT_SECRET;
@@ -82,13 +83,15 @@ async function testGooglePassportConfiguration() {
     process.env.GOOGLE_CLIENT_ID = 'google-client-id';
     process.env.GOOGLE_CLIENT_SECRET = 'google-client-secret';
     process.env.GOOGLE_CALLBACK_URL = 'http://localhost:5055/api/auth/google/callback';
+    process.env.CLIENT_ORIGIN = 'http://localhost:5180';
+    process.env.NODE_ENV = 'development';
     assert.equal(googleOAuthConfigured(), true);
     configurePassport(passport);
     const strategy = passport._strategy('google');
     assert.ok(strategy, 'Passport should register the Google OAuth strategy');
     assert.equal(strategy._pkceMethod, 'S256', 'The authorization flow should use PKCE');
     assert.equal(strategy._stateStore.constructor.name, 'PKCESessionStore', 'OAuth state should be session-bound');
-    assert.equal(strategy._callbackURL, 'http://localhost:5055/api/auth/google/callback');
+    assert.equal(strategy._callbackURL, 'http://localhost:5180/api/auth/google/callback');
 
     process.env.NODE_ENV = 'production';
     const productionPassport = new Passport();
@@ -105,6 +108,8 @@ async function testGooglePassportConfiguration() {
     else process.env.GOOGLE_CLIENT_SECRET = originalClientSecret;
     if (originalCallbackUrl === undefined) delete process.env.GOOGLE_CALLBACK_URL;
     else process.env.GOOGLE_CALLBACK_URL = originalCallbackUrl;
+    if (originalClientOrigin === undefined) delete process.env.CLIENT_ORIGIN;
+    else process.env.CLIENT_ORIGIN = originalClientOrigin;
     if (originalNodeEnv === undefined) delete process.env.NODE_ENV;
     else process.env.NODE_ENV = originalNodeEnv;
   }
@@ -674,7 +679,7 @@ async function testGoogleOAuthStart() {
     const authorization = new URL(response.headers.get('location'));
     assert.equal(authorization.origin, 'https://accounts.google.com');
     assert.equal(authorization.searchParams.get('client_id'), 'test-google-client-id');
-    assert.equal(authorization.searchParams.get('redirect_uri'), 'http://localhost:5055/api/auth/google/callback');
+    assert.equal(authorization.searchParams.get('redirect_uri'), 'http://localhost:5180/api/auth/google/callback');
     assert.equal(authorization.searchParams.get('prompt'), 'select_account', 'Google sign-in must allow account changes');
     assert.equal(authorization.searchParams.get('code_challenge_method'), 'S256', 'OAuth must use PKCE');
     assert.ok(authorization.searchParams.get('state'), 'OAuth must include a CSRF state value');

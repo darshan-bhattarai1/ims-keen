@@ -9,6 +9,12 @@ function googleCallbackUrl() {
   if (process.env.NODE_ENV === 'production' && LOCAL_CALLBACK_URL.test(callbackUrl || '')) {
     return PRODUCTION_GOOGLE_CALLBACK_URL;
   }
+  if (process.env.NODE_ENV !== 'production' && LOCAL_CALLBACK_URL.test(callbackUrl || '')) {
+    const frontendOrigin = (process.env.CLIENT_ORIGIN || 'http://localhost:5180').split(',')[0].trim();
+    if (LOCAL_CALLBACK_URL.test(frontendOrigin)) {
+      return `${new URL(frontendOrigin).origin}/api/auth/google/callback`;
+    }
+  }
   return callbackUrl;
 }
 
