@@ -1,9 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { Bell, Heart, LogOut, MapPin, MessageCircle, PackagePlus, RotateCcw, UserRound } from "lucide-react";
 import api, { messageOf } from "./api";
 import { useAuth } from "./auth";
-import { Button, EmptyState, Spinner, StatusBadge, Toast, money, useToast } from "./components";
+import { Button, EmptyState, Modal, Spinner, StatusBadge, Toast, money, useToast } from "./components";
 
 const idOf = (item) => item?._id || item?.id;
 const list = (response) => response?.data?.data || response?.data || [];
@@ -17,7 +17,12 @@ export default function CustomerAccount() {
     const requestedTab = searchParams.get("tab");
     return accountTabKeys.includes(requestedTab) ? requestedTab : "profile";
   });
-  const [profile, setProfile] = useState({ name: "", email: "", phone: "", currentPassword: "" });
+  const [profile, setProfile] = useState(() => ({
+    name: user?.name || "",
+    email: user?.email || "",
+    phone: user?.phone || "",
+    currentPassword: "",
+  }));
   const [addresses, setAddresses] = useState([]);
   const [orders, setOrders] = useState([]);
   const [wishlist, setWishlist] = useState([]);
@@ -28,12 +33,16 @@ export default function CustomerAccount() {
   const [requests, setRequests] = useState([]);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [addressFormOpen, setAddressFormOpen] = useState(false);
   const [addressForm, setAddressForm] = useState({ label: "Home", street: "", city: "Pokhara", country: "Nepal", isDefault: false });
   const [messageBody, setMessageBody] = useState("");
   const [returnForm, setReturnForm] = useState({ order: "", product: "", variantId: "", quantity: 1, reason: "" });
   const [requestForm, setRequestForm] = useState(() => ({ name: searchParams.get("product") || "", description: searchParams.get("variant") ? `Requested variant: ${searchParams.get("variant")}` : "", quantity: 1, targetPrice: "" }));
   const [currency, setCurrency] = useState(user?.currencyPreference || "NPR");
   const { toast, notify, dismiss } = useToast();
+  const loadedSections = useRef(new Set());
+  const inFlightSections = useRef(new Map());
+  const activeLoad = useRef(0);
   function signOut() {
     logout();
     navigate("/home", { replace: true });
@@ -46,30 +55,94 @@ export default function CustomerAccount() {
     if (requestedProduct) setRequestForm((current) => ({ ...current, name: requestedProduct, description: requestedVariant ? `Requested variant: ${requestedVariant}` : current.description }));
   }, [searchParams]);
 
-  async function load() {
+  useEffect(() => {
+    setProfile((current) => ({
+      ...current,
+      name: user?.name ?? current.name,
+      email: user?.email ?? current.email,
+      phone: user?.phone ?? current.phone,
+    }));
+  }, [user?.name, user?.email, user?.phone]);
+
+  async function loadSection(section, refresh = false) {
+    if (section === "profile") {
+      loadedSections.current.add(section);
+      activeLoad.current += 1;
+      setLoading(false);
+      return;
+    }
+    if (!refresh && loadedSections.current.has(section)) {
+      activeLoad.current += 1;
+      setLoading(false);
+      return;
+    }
+    const pending = inFlightSections.current.get(section);
+    if (!refresh && pending) {
+      const requestId = ++activeLoad.current;
+      setLoading(true);
+      await pending;
+      if (requestId === activeLoad.current) setLoading(false);
+      return;
+    }
+
+    const requestId = ++activeLoad.current;
     setLoading(true);
-    try {
-      const [profileResult, addressResult, orderResult, wishlistResult, recentResult, notificationResult, threadResult, returnResult, requestResult] = await Promise.all([
-        api.get("/account/profile"),
-        api.get("/account/addresses"),
-        api.get("/orders", { params: { limit: 100 } }),
-        api.get("/account/wishlist"),
-        api.get("/account/recently-viewed"),
-        api.get("/account/notifications"),
-        api.get("/account/messages"),
-        api.get("/account/returns"),
-        api.get("/account/product-requests"),
-      ]);
-      const current = profileResult.data?.data || profileResult.data;
-      setProfile({ name: current.name || "", email: current.email || "", phone: current.phone || "", currentPassword: "" });
-      setAddresses(list(addressResult)); setOrders(list(orderResult)); setWishlist(list(wishlistResult)); setRecent(list(recentResult));
-      setNotifications(notificationResult.data?.data || []); setThread(threadResult.data?.data || null);
-      setReturns(list(returnResult)); setRequests(list(requestResult));
-    } catch (error) {
-      notify(messageOf(error), "error");
-    } finally { setLoading(false); }
+    let request;
+    request = (async () => {
+      try {
+        switch (section) {
+          case "addresses":
+            setAddresses(list(await api.get("/account/addresses")));
+            break;
+          case "orders":
+            setOrders(list(await api.get("/orders", { params: { limit: 100 } })));
+            break;
+          case "wishlist":
+            setWishlist(list(await api.get("/account/wishlist")));
+            break;
+          case "recent":
+            setRecent(list(await api.get("/account/recently-viewed")));
+            break;
+          case "notifications": {
+            const { data } = await api.get("/account/notifications");
+            setNotifications(data?.data || []);
+            break;
+          }
+          case "messages": {
+            const { data } = await api.get("/account/messages");
+            setThread(data?.data || null);
+            break;
+          }
+          case "returns": {
+            const [orderResult, returnResult] = await Promise.all([
+              api.get("/orders", { params: { limit: 100 } }),
+              api.get("/account/returns"),
+            ]);
+            setOrders(list(orderResult));
+            setReturns(list(returnResult));
+            loadedSections.current.add("orders");
+            break;
+          }
+          case "requests":
+            setRequests(list(await api.get("/account/product-requests")));
+            break;
+          default:
+            throw new Error(`Unknown account section: ${section}`);
+        }
+        loadedSections.current.add(section);
+      } catch (error) {
+        notify(error?.response?.status === 429
+          ? "Account requests are temporarily limited. Please try again in a moment."
+          : messageOf(error), "error");
+      } finally {
+        if (requestId === activeLoad.current) setLoading(false);
+        if (inFlightSections.current.get(section) === request) inFlightSections.current.delete(section);
+      }
+    })();
+    inFlightSections.current.set(section, request);
+    return request;
   }
-  useEffect(() => { load(); }, []);
+  useEffect(() => { loadSection(tab); }, [tab]);
 
   async function saveProfile(event) {
     event.preventDefault(); setBusy(true);
@@ -92,7 +165,7 @@ export default function CustomerAccount() {
   }
   async function addAddress(event) {
     event.preventDefault(); setBusy(true);
-    try { await api.post("/account/addresses", addressForm); setAddressForm({ label: "Home", street: "", city: "Pokhara", country: "Nepal", isDefault: false }); notify("Address saved"); await load(); }
+    try { await api.post("/account/addresses", addressForm); setAddressForm({ label: "Home", street: "", city: "Pokhara", country: "Nepal", isDefault: false }); setAddressFormOpen(false); notify("Address saved"); await loadSection("addresses", true); }
     catch (error) { notify(messageOf(error), "error"); }
     finally { setBusy(false); }
   }
@@ -114,7 +187,7 @@ export default function CustomerAccount() {
   }
   async function createReturn(event) {
     event.preventDefault(); setBusy(true);
-    try { const payload = { ...returnForm, quantity: Number(returnForm.quantity) }; if (!payload.variantId) delete payload.variantId; await api.post("/account/returns", payload); setReturnForm({ order: "", product: "", variantId: "", quantity: 1, reason: "" }); notify("Return request submitted"); await load(); }
+    try { const payload = { ...returnForm, quantity: Number(returnForm.quantity) }; if (!payload.variantId) delete payload.variantId; await api.post("/account/returns", payload); setReturnForm({ order: "", product: "", variantId: "", quantity: 1, reason: "" }); notify("Return request submitted"); await loadSection("returns", true); }
     catch (error) { notify(messageOf(error), "error"); }
     finally { setBusy(false); }
   }
@@ -122,7 +195,7 @@ export default function CustomerAccount() {
     event.preventDefault(); setBusy(true);
     const payload = { ...requestForm, quantity: Number(requestForm.quantity) };
     if (payload.targetPrice === "") delete payload.targetPrice; else payload.targetPrice = Number(payload.targetPrice);
-    try { await api.post("/account/product-requests", payload); setRequestForm({ name: "", description: "", quantity: 1, targetPrice: "" }); notify("Product request sent"); await load(); }
+    try { await api.post("/account/product-requests", payload); setRequestForm({ name: "", description: "", quantity: 1, targetPrice: "" }); notify("Product request sent"); await loadSection("requests", true); }
     catch (error) { notify(messageOf(error), "error"); }
     finally { setBusy(false); }
   }
@@ -141,10 +214,27 @@ export default function CustomerAccount() {
   return <section className="store-account-page">
     <Toast toast={toast} dismiss={dismiss}/>
     <div className="store-account-heading"><div><span className="store-eyebrow">CUSTOMER ACCOUNT</span><h1>Welcome, {user?.name || "Customer"}</h1><p>Manage your profile, orders and store preferences.</p></div><div className="store-account-heading-actions"><Link to="/my-orders" className="store-text-link">View order history</Link><Button type="button" variant="secondary" onClick={signOut}><LogOut size={15}/><span>Log out</span></Button></div></div>
-    <div className="account-tabs">{tabs.map(([key, label, Icon]) => <button key={key} className={tab === key ? "active" : ""} onClick={() => setTab(key)}><Icon size={16}/>{label}{key === "notifications" && notifications.some((item) => !item.readAt) && <i/>}</button>)}</div>
+    <nav className="account-tabs" aria-label="Account sections">{tabs.map(([key, label, Icon]) => <button key={key} className={tab === key ? "active" : ""} onClick={() => setTab(key)}><Icon size={16}/>{label}{key === "notifications" && notifications.some((item) => !item.readAt) && <i/>}</button>)}</nav>
     {loading ? <Spinner/> : <div className="store-account-content">
       {tab === "profile" && <section className="card panel"><h2>My profile</h2><p className="muted">Manage your profile, verified contact details and preferences.</p><form onSubmit={saveProfile}><div className="form-grid">{[["name", "Full name"], ["email", `Email address · ${user?.emailVerified ? "verified" : "not verified"}`]].map(([key, label]) => <label className="field" key={key}><span>{label}</span><input type={key === "email" ? "email" : "text"} required value={profile[key]} onChange={(event) => setProfile({ ...profile, [key]: event.target.value })}/></label>)}<div className="field"><span>Phone number · {user?.phoneVerified ? "verified" : "not verified"}</span><input type="tel" value={profile.phone} disabled aria-describedby="profile-phone-help"/><Link className="store-text-link" to="/verify-phone" state={{ from: "/account?tab=profile", allowReverify: true }} id="profile-phone-help">{user?.phoneVerified ? "Change number with SMS verification" : "Verify number with SMS"}</Link></div></div>{profile.email !== user?.email && <label className="field"><span>Current password (required to change email)</span><input required type="password" autoComplete="current-password" value={profile.currentPassword} onChange={(event) => setProfile({ ...profile, currentPassword: event.target.value })}/></label>}<label className="field"><span>Preferred currency</span><select value={currency} onChange={saveCurrency}><option value="NPR">NPR — Nepalese rupee</option><option value="INR">INR — Indian rupee</option><option value="USD">USD — US dollar</option></select></label><Button disabled={busy}>{busy ? "Saving..." : "Save profile"}</Button></form></section>}
-      {tab === "addresses" && <div className="account-two-col"><section className="card panel"><h2>Saved addresses</h2>{addresses.length ? addresses.map((address) => <div className="account-row" key={idOf(address)}><div><b>{address.label || "Address"}</b>{address.isDefault && <span className="account-default">Default</span>}<p>{address.street}, {address.city}, {address.country}</p></div><div className="account-actions">{!address.isDefault && <Button variant="secondary" onClick={async () => { try { await api.patch(`/account/addresses/${idOf(address)}/default`); await load(); } catch (error) { notify(messageOf(error), "error"); } }}>Make default</Button>}<Button variant="danger" onClick={() => removeAddress(address)}>Remove</Button></div></div>) : <EmptyState title="No saved addresses"/>}</section><section className="card panel"><h2>Add an address</h2><form onSubmit={addAddress}><label className="field"><span>Label</span><input value={addressForm.label} onChange={(event) => setAddressForm({ ...addressForm, label: event.target.value })}/></label><label className="field"><span>Street address</span><input required value={addressForm.street} onChange={(event) => setAddressForm({ ...addressForm, street: event.target.value })}/></label><div className="form-grid"><label className="field"><span>City</span><input value={addressForm.city} onChange={(event) => setAddressForm({ ...addressForm, city: event.target.value })}/></label><label className="field"><span>Phone</span><input value={addressForm.phone || ""} onChange={(event) => setAddressForm({ ...addressForm, phone: event.target.value })}/></label></div><label className="account-check"><input type="checkbox" checked={addressForm.isDefault} onChange={(event) => setAddressForm({ ...addressForm, isDefault: event.target.checked })}/>Set as default</label><Button disabled={busy}>Save address</Button></form></section></div>}
+      {tab === "addresses" && <>
+        <section className="card panel">
+          <div className="panel-title"><h2>Saved addresses</h2><Button type="button" onClick={() => setAddressFormOpen(true)}>Add an address</Button></div>
+          {addresses.length ? addresses.map((address) => <div className="account-row" key={idOf(address)}><div><b>{address.label || "Address"}</b>{address.isDefault && <span className="account-default">Default</span>}<p>{address.street}, {address.city}, {address.country}</p></div><div className="account-actions">{!address.isDefault && <Button variant="secondary" onClick={async () => { try { await api.patch(`/account/addresses/${idOf(address)}/default`); await loadSection("addresses", true); } catch (error) { notify(messageOf(error), "error"); } }}>Make default</Button>}<Button variant="danger" onClick={() => removeAddress(address)}>Remove</Button></div></div>) : <EmptyState title="No saved addresses"/>}
+        </section>
+        {addressFormOpen && <Modal title="Add an address" onClose={() => setAddressFormOpen(false)}>
+          <form onSubmit={addAddress}>
+            <label className="field"><span>Label</span><input value={addressForm.label} onChange={(event) => setAddressForm({ ...addressForm, label: event.target.value })}/></label>
+            <label className="field"><span>Street address</span><input required value={addressForm.street} onChange={(event) => setAddressForm({ ...addressForm, street: event.target.value })}/></label>
+            <div className="form-grid">
+              <label className="field"><span>City</span><input value={addressForm.city} onChange={(event) => setAddressForm({ ...addressForm, city: event.target.value })}/></label>
+              <label className="field"><span>Phone</span><input value={addressForm.phone || ""} onChange={(event) => setAddressForm({ ...addressForm, phone: event.target.value })}/></label>
+            </div>
+            <label className="account-check"><input type="checkbox" checked={addressForm.isDefault} onChange={(event) => setAddressForm({ ...addressForm, isDefault: event.target.checked })}/>Set as default</label>
+            <Button disabled={busy}>{busy ? "Saving..." : "Save address"}</Button>
+          </form>
+        </Modal>}
+      </>}
       {tab === "wishlist" && <ProductList title="Your wishlist" rows={wishlist} empty="Your wishlist is empty" onRemove={async (product) => { try { await api.delete(`/account/wishlist/${idOf(product)}`); setWishlist((rows) => rows.filter((item) => idOf(item) !== idOf(product))); } catch (error) { notify(messageOf(error), "error"); } }}/>}
       {tab === "recent" && <ProductList title="Recently viewed" rows={recent} empty="Products you view will appear here"/>}
       {tab === "orders" && <section className="card table-panel"><div className="panel-title"><h2>Order history</h2><Link to="/my-orders">View details →</Link></div>{orders.length ? orders.map((order) => <div className="account-row" key={idOf(order)}><div><b>{order.orderNumber}</b><p>{new Date(order.createdAt).toLocaleDateString()} · {money(order.total)}</p></div><StatusBadge value={order.status}/><Link to={`/my-orders/${idOf(order)}`}>View order</Link></div>) : <EmptyState title="No orders yet" text="Browse the store to place your first order."/>}</section>}

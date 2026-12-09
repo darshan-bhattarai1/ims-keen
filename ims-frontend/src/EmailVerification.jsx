@@ -3,7 +3,7 @@ import { Link, Navigate, useLocation, useNavigate } from "react-router-dom";
 import { messageOf } from "./api";
 import { useAuth } from "./auth";
 import { Button, Spinner } from "./components";
-import AccountSetupProgress from "./AccountSetupProgress";
+import ProgressSteps from "./ProgressSteps";
 import {
   firebaseEmailErrorMessage,
   getFirebaseEmailUser,
@@ -147,7 +147,7 @@ export default function EmailVerificationPage() {
     </header>
     <main className="auth-main">
       <section className="auth-card email-verification-card">
-        <AccountSetupProgress currentStep={2} />
+        <ProgressSteps currentStep={2} />
         <div className="auth-card-intro">
           <span className="auth-card-mark" aria-hidden="true">NK</span>
           <h1>Verify your email address</h1>

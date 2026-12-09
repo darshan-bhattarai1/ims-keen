@@ -5,7 +5,7 @@ CommonJS Node.js/Express API using MongoDB, Mongoose, JWT, Zod validation, Helme
 ## Local setup
 
 1. Use Node.js 20+ and start MongoDB.
-2. Copy `.env.example` to `.env`; configure `MONGODB_URI`, a `JWT_SECRET` of at least 32 characters, and `CLIENT_ORIGIN`. Set `GOOGLE_CLIENT_ID` to enable Google customer sign-in and `FIREBASE_PROJECT_ID` to enable Firebase customer verification. The API refuses to start without the required database/JWT settings or if the JWT secret is the example placeholder.
+2. Copy `.env.example` to `.env`; configure `MONGODB_URI`, a `JWT_SECRET` of at least 32 characters, and `CLIENT_ORIGIN`. For Google customer sign-in, configure `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, and the exact `GOOGLE_CALLBACK_URL` registered in Google Cloud. Set `FIREBASE_PROJECT_ID` to enable Firebase customer verification. The API refuses to start without the required database/JWT settings or if the JWT secret is the example placeholder.
 3. Run `npm install`, `npm run seed`, then `npm run dev`. The API listens on port `5055`.
 4. Check `GET /api/health`.
 
@@ -15,7 +15,7 @@ Set the Vercel project root directory to `ims-backend`. Vercel's Express entrypo
 
 When `VERCEL=1`, image uploads use `/tmp/uploads`, which is temporary function storage. Uploaded images will not persist across deployments or function instances; use durable object storage before relying on uploaded product images in production.
 
-Google sign-in uses Google Identity Services ID tokens. Set the same OAuth web client ID as `VITE_GOOGLE_CLIENT_ID` in the frontend and authorize the frontend origin in Google Cloud. The backend verifies the token audience and signature; no client secret or redirect URI is used.
+Google signup/sign-in uses Passport.js with `passport-google-oauth20` and Google's OAuth 2.0 authorization-code flow. The browser starts at `GET /api/auth/google`; Google returns to `GOOGLE_CALLBACK_URL`. Register that exact callback URL as an authorized redirect URI for a Google Cloud Web application OAuth client. Keep the client secret only in the backend environment. Passport uses session-bound OAuth state and PKCE; short-lived sessions are stored in MongoDB. After Google verifies the customer, the API completes a one-time session exchange and issues the application's JWT. Google can create or link customer accounts only; it cannot create or sign in as an administrator. The frontend shows the customer Google button without needing the Google client secret or a Google SDK.
 
 Customer password sign-ins require Firebase phone and email verification before customers can continue to the storefront. Add the Firebase web app's `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN`, `VITE_FIREBASE_PROJECT_ID`, and `VITE_FIREBASE_APP_ID` to the frontend environment, and set the matching `FIREBASE_PROJECT_ID` in the backend. The frontend uses Firebase's hosted JavaScript SDK; the backend verifies Firebase ID tokens against Google's signing certificates and the configured project. No Firebase service-account key is needed. In Firebase Authentication, enable Phone and Email/Password sign-in, configure the email verification template, allow SMS regions, and authorize the frontend domains (including localhost for local development). Google sign-in already requires Google's verified-email claim and does not prompt for a second email verification.
 

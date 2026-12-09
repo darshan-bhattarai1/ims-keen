@@ -2,6 +2,17 @@ import { createContext, useContext, useEffect, useMemo, useState } from "react";
 import api from "./api";
 
 const AuthContext = createContext(null);
+let currentUserRequest;
+
+function fetchCurrentUser() {
+  if (!currentUserRequest) {
+    currentUserRequest = api.get("/auth/me").finally(() => {
+      currentUserRequest = null;
+    });
+  }
+  return currentUserRequest;
+}
+
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(() => {
     try { return JSON.parse(localStorage.getItem("ims-user") || "null"); } catch { return null; }
@@ -11,7 +22,7 @@ export function AuthProvider({ children }) {
     const handler = () => { setUser(null); setReady(true); };
     window.addEventListener("ims:unauthorized", handler);
     const token = localStorage.getItem("ims-token");
-    if (token) api.get("/auth/me").then(({ data }) => {
+    if (token) fetchCurrentUser().then(({ data }) => {
       const current = data.user || data.data?.user || data.data || data;
       setUser(current); localStorage.setItem("ims-user", JSON.stringify(current));
     }).catch((error) => {
@@ -40,15 +51,15 @@ export function AuthProvider({ children }) {
       if (token && current) { localStorage.setItem("ims-token", token); localStorage.setItem("ims-user", JSON.stringify(current)); setUser(current); }
       return current;
     },
-    async loginWithGoogle(credential) {
-      const { data } = await api.post("/auth/google", { credential });
+    async completeGoogleLogin() {
+      const { data } = await api.post("/auth/google/exchange", {}, { withCredentials: true });
       const token = data.token || data.accessToken;
       const current = data.user || data.data?.user || data.data;
       if (!token || !current) throw new Error("Google sign-in response was incomplete");
       localStorage.setItem("ims-token", token);
       localStorage.setItem("ims-user", JSON.stringify(current));
       setUser(current);
-      return current;
+      return { user: current, returnTo: data.returnTo };
     },
     async loginWithFirebaseEmail(firebaseIdToken, password, role = "customer") {
       const { data } = await api.post("/auth/firebase/login", { firebaseIdToken, password, role });

@@ -1,11 +1,59 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 360" role="img" aria-labelledby="title">
-  <title id="title">Gas stove illustration</title>
-  <rect width="480" height="360" rx="28" fill="#f5e9d8"/>
-  <circle cx="240" cy="170" r="118" fill="#ead1ad"/>
-  <rect x="126" y="139" width="228" height="125" rx="24" fill="#495968"/>
-  <circle cx="190" cy="181" r="43" fill="none" stroke="#d7a45e" stroke-width="12"/>
-  <circle cx="290" cy="181" r="43" fill="none" stroke="#d7a45e" stroke-width="12"/>
-  <path d="M177 118l13 17 13-17M277 118l13 17 13-17" fill="none" stroke="#495968" stroke-width="10" stroke-linecap="round"/>
-  <circle cx="183" cy="238" r="7" fill="#f5e9d8"/><circle cx="240" cy="238" r="7" fill="#f5e9d8"/><circle cx="297" cy="238" r="7" fill="#f5e9d8"/>
-  <text x="240" y="310" text-anchor="middle" fill="#344355" font-family="Arial,sans-serif" font-size="21" font-weight="700">GAS STOVES</text>
+  <title id="title">Polished double burner gas stove</title>
+  <defs>
+    <linearGradient id="background" x1="0" y1="0" x2="480" y2="360" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#fffaf4"/>
+      <stop offset="1" stop-color="#eee6df"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0" cy="0" r="1" gradientTransform="matrix(0 173 -202 0 237 82)" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#fff"/>
+      <stop offset="1" stop-color="#f7eadb" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="glass" x1="112" x2="371" y1="135" y2="261" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#35465a"/>
+      <stop offset=".18" stop-color="#172638"/>
+      <stop offset=".48" stop-color="#4a5967"/>
+      <stop offset=".72" stop-color="#1a2a3d"/>
+      <stop offset="1" stop-color="#0b1828"/>
+    </linearGradient>
+    <linearGradient id="steel" x1="132" x2="350" y1="128" y2="142" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#b88749"/>
+      <stop offset=".22" stop-color="#fff0c8"/>
+      <stop offset=".48" stop-color="#c88c42"/>
+      <stop offset=".73" stop-color="#fff3d4"/>
+      <stop offset="1" stop-color="#a66c31"/>
+    </linearGradient>
+    <radialGradient id="burner" cx="0" cy="0" r="1" gradientTransform="matrix(0 38 -38 0 190 185)" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#ffe4a0"/>
+      <stop offset=".24" stop-color="#f68a37"/>
+      <stop offset=".6" stop-color="#384455"/>
+      <stop offset="1" stop-color="#101b28"/>
+    </radialGradient>
+    <filter id="shadow" x="56" y="64" width="373" height="274" color-interpolation-filters="sRGB" filterUnits="userSpaceOnUse">
+      <feGaussianBlur stdDeviation="11"/>
+    </filter>
+  </defs>
+  <rect width="480" height="360" rx="28" fill="url(#background)"/>
+  <rect width="480" height="360" rx="28" fill="url(#glow)"/>
+  <ellipse cx="242" cy="282" fill="#14273b" filter="url(#shadow)" opacity=".22" rx="158" ry="24"/>
+  <path d="M100 144c0-13 11-24 24-24h232c13 0 24 11 24 24v111c0 17-14 31-31 31H131c-17 0-31-14-31-31V144Z" fill="url(#glass)" stroke="url(#steel)" stroke-width="6"/>
+  <path d="M125 146h230" stroke="#fff" stroke-linecap="round" stroke-opacity=".42" stroke-width="5"/>
+  <g fill="#111e2d" stroke="url(#steel)" stroke-width="7">
+    <circle cx="185" cy="187" r="48"/>
+    <circle cx="294" cy="187" r="48"/>
+  </g>
+  <circle cx="185" cy="187" r="30" fill="url(#burner)"/>
+  <circle cx="294" cy="187" r="30" fill="url(#burner)"/>
+  <g fill="none" stroke="#c8d0d5" stroke-linecap="round" stroke-width="9">
+    <path d="m156 155 58 64m-58 0 58-64m50 0 58 64m-58 0 58-64"/>
+  </g>
+  <g fill="#e9a94f">
+    <circle cx="157" cy="246" r="9"/>
+    <circle cx="185" cy="246" r="9"/>
+    <circle cx="214" cy="246" r="9"/>
+    <circle cx="266" cy="246" r="9"/>
+    <circle cx="294" cy="246" r="9"/>
+    <circle cx="323" cy="246" r="9"/>
+  </g>
+  <path d="M140 263h203" stroke="#fff" stroke-linecap="round" stroke-opacity=".33" stroke-width="4"/>
 </svg>

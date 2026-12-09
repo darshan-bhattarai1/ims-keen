@@ -3,18 +3,24 @@ const cors = require('cors');
 const helmet = require('helmet');
 const morgan = require('morgan');
 const rateLimit = require('express-rate-limit');
+const session = require('express-session');
+const { MongoStore } = require('connect-mongo');
+const passport = require('passport');
+const mongoose = require('mongoose');
 const path = require('path');
 const { protect } = require('./middleware/auth');
 const { notFound, errorHandler } = require('./middleware/errors');
 const sanitizeQuery = require('./middleware/sanitizeQuery');
 const asyncHandler = require('./utils/asyncHandler');
 const connectDB = require('./config/db');
+const { configurePassport } = require('./config/passport');
 
 const { resolveUploadDirectory } = require('./config/uploads');
 
 const uploadDirectory = resolveUploadDirectory();
 
 const app = express();
+let oauthSessionMiddleware;
 const origins = (process.env.CLIENT_ORIGIN || 'http://localhost:5180').split(',').map((origin) => origin.trim());
 if (origins.includes('*')) throw new Error('CLIENT_ORIGIN cannot be * while credentialed CORS is enabled');
 
@@ -40,7 +46,12 @@ app.use(cors({
 app.use(express.json({ limit: '1mb' }));
 app.use(express.urlencoded({ extended: true, limit: '1mb' }));
 app.use(sanitizeQuery);
-if (process.env.NODE_ENV !== 'test') app.use(morgan(process.env.NODE_ENV === 'development' ? 'dev' : 'combined'));
+configurePassport(passport);
+if (process.env.NODE_ENV !== 'test') {
+  app.use(morgan(process.env.NODE_ENV === 'development' ? 'dev' : 'combined', {
+    skip: (req) => req.originalUrl.split('?')[0].startsWith('/api/auth/google'),
+  }));
+}
 const requestLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   limit: Number(process.env.API_RATE_LIMIT) || 300,
@@ -66,6 +77,29 @@ app.use('/api', asyncHandler(async (_req, _res, next) => {
   await connectDB();
   next();
 }));
+app.use('/api/auth', (req, res, next) => {
+  if (!oauthSessionMiddleware) {
+    oauthSessionMiddleware = session({
+      name: 'ims.oauth.sid',
+      secret: process.env.OAUTH_SESSION_SECRET || process.env.JWT_SECRET,
+      store: MongoStore.create({
+        client: mongoose.connection.getClient(),
+        collectionName: 'oauth_sessions',
+        ttl: 600,
+      }),
+      resave: false,
+      saveUninitialized: false,
+      cookie: {
+        httpOnly: true,
+        secure: process.env.NODE_ENV === 'production',
+        sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax',
+        maxAge: 10 * 60 * 1000,
+        path: '/api/auth',
+      },
+    });
+  }
+  return oauthSessionMiddleware(req, res, next);
+}, passport.initialize());
 app.use('/api/public', require('./routes/publicRoutes'));
 app.use('/uploads', express.static(uploadDirectory, {
   fallthrough: false,

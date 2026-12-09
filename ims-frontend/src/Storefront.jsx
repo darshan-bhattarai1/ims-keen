@@ -1,15 +1,17 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, NavLink, Outlet, useLocation, useNavigate, useOutletContext, useParams, useSearchParams } from "react-router-dom";
-import { ArrowRight, ChevronLeft, ChevronRight, Flame, Heart, Search, Share2, ShoppingCart, Star, Store } from "lucide-react";
+import { ArrowRight, BadgeCheck, ChevronLeft, ChevronRight, ClipboardList, CookingPot, Flame, Gauge, Headset, Heart, LayoutGrid, MapPin, MessageCircle, Package, Phone, RotateCcw, Search, Share2, ShieldCheck, ShoppingCart, SlidersHorizontal, Sparkles, Star, Store, UserRound, Utensils, X } from "lucide-react";
 import api, { messageOf } from "./api";
 import { useAuth } from "./auth";
 import { Button, EmptyState, Spinner, StatusBadge, Toast, money, useToast } from "./components";
+import kitchenShowcase from "./kitchen-showcase.svg";
 
 const apiOrigin = (import.meta.env.VITE_API_URL || "http://localhost:5055/api").replace(/\/api\/?$/, "");
 const imageOf = (item) => {
   const image = item?.images?.[0] || item?.imageUrl || item?.image || "";
   return image.startsWith("/") ? `${apiOrigin}${image}` : image;
 };
+const assetUrl = (image) => image?.startsWith("/") ? `${apiOrigin}${image}` : image || "";
 const variantText = (variant) => {
   const label = String(variant?.label || "").trim();
   const attributes = Object.values(variant?.attributes || {}).filter((value) => value !== "" && value != null).map(String);
@@ -28,6 +30,114 @@ const formatPrice = (value, currency, rates) => {
     ? `NPR ${amount.toLocaleString("en-NP", { maximumFractionDigits: 2 })}`
     : new Intl.NumberFormat(undefined, { style: "currency", currency, maximumFractionDigits: 2 }).format(amount);
 };
+const isStorefrontProduct = (product) => !String(product?.sku || "").toUpperCase().startsWith("E2E-");
+const SUPPORT_DUMMY_PHONE = "+977 9800000000";
+const storeFaqs = [
+  ["What is NK Gupta Stores?", "NK Gupta Stores is a Pokhara-based kitchenware store serving customers across Nepal."],
+  ["Which brands can I find here?", "The store features NK Gold kitchen essentials and Action Flame products for everyday use."],
+  ["What product categories are available?", "Browse cookware, gas stoves, kitchen sets, kitchen tools, pressure cookers, and stainless steel products."],
+  ["Are prices visible before I sign in?", "Yes. Product prices and active campaign offers are shown to everyone."],
+  ["How do I place an order?", "Browse All products, add items to your cart, and continue through checkout. The checkout page shows the payment options currently available."],
+  ["How can I view my order history or contact the store?", "Sign in and open Order history to review your orders and delivery status. You can also use this support panel to message our team."],
+  ["Are INR and USD prices live exchange rates?", "No. NPR is the base currency, and INR/USD display values use manually managed rates rather than live exchange rates."],
+];
+let storeConfigurationRequest;
+const storefrontDataCache = new Map();
+const wishlistRequests = new Map();
+const storefrontCacheTtl = 20_000;
+
+function getCachedStorefrontData(key) {
+  const cached = storefrontDataCache.get(key);
+  return cached?.expiresAt > Date.now() ? cached.value : undefined;
+}
+
+function fetchCachedStorefrontData(key, load, ttl = storefrontCacheTtl) {
+  const now = Date.now();
+  for (const [cachedKey, entry] of storefrontDataCache) {
+    if (entry.expiresAt && entry.expiresAt <= now) storefrontDataCache.delete(cachedKey);
+  }
+  const cached = storefrontDataCache.get(key);
+  if (cached?.expiresAt > now) return Promise.resolve(cached.value);
+  if (cached?.promise) return cached.promise;
+
+  const promise = load().then((value) => {
+    storefrontDataCache.set(key, { value, expiresAt: Date.now() + ttl });
+    return value;
+  }).catch((reason) => {
+    if (storefrontDataCache.get(key)?.promise === promise) storefrontDataCache.delete(key);
+    throw reason;
+  });
+  storefrontDataCache.set(key, { promise });
+  return promise;
+}
+
+function fetchStoreCategories() {
+  return fetchCachedStorefrontData("public:categories", () => api.get("/public/categories").then(({ data }) => data.data || []));
+}
+
+function storeProductsCacheKey(endpoint, query) {
+  const normalized = Object.fromEntries(Object.entries(query)
+    .filter(([, value]) => value !== undefined && value !== "")
+    .sort(([left], [right]) => left.localeCompare(right)));
+  normalized.page = Number(query.page || 1);
+  normalized.sort = query.sort || "newest";
+  return `public:${endpoint}:${JSON.stringify(normalized)}`;
+}
+
+function fetchStoreProducts(endpoint, query) {
+  return fetchCachedStorefrontData(storeProductsCacheKey(endpoint, query), () => api.get(endpoint, { params: query })
+    .then(({ data }) => (data.data || []).filter(isStorefrontProduct)));
+}
+
+function fetchStoreConfiguration() {
+  if (!storeConfigurationRequest) {
+    storeConfigurationRequest = api.get("/public/currency")
+      .then(({ data }) => data)
+      .finally(() => { storeConfigurationRequest = null; });
+  }
+  return storeConfigurationRequest;
+}
+
+function fetchStoreHomeData() {
+  return fetchCachedStorefrontData("store:home", () => Promise.all([
+    fetchStoreProducts("/public/products", { limit: 100, sort: "newest" }),
+    fetchStoreCategories(),
+    api.get("/public/campaigns").then(({ data }) => data.data || []),
+    fetchStoreProducts("/public/top-sales", { limit: 100 }),
+  ]));
+}
+
+function storeHomeViewData([products, categories, campaigns, topSales]) {
+  const testimonials = [...products, ...topSales]
+    .flatMap((product) => product.reviews || [])
+    .filter((review, index, reviews) => review.comment && reviews.findIndex((item) => item.comment === review.comment) === index);
+  return {
+    products: products.slice(0, 8),
+    categories,
+    campaigns,
+    topSales: topSales.slice(0, 4),
+    testimonials,
+  };
+}
+
+function fetchWishlist(userId) {
+  const key = String(userId || "current");
+  if (!wishlistRequests.has(key)) {
+    const request = api.get("/account/wishlist").finally(() => wishlistRequests.delete(key));
+    wishlistRequests.set(key, request);
+  }
+  return wishlistRequests.get(key);
+}
+
+function categoryIcon(name) {
+  const category = String(name || "").toLowerCase();
+  if (category.includes("gas") || category.includes("stove")) return Flame;
+  if (category.includes("pressure")) return Gauge;
+  if (category.includes("steel")) return Sparkles;
+  if (category.includes("tool")) return Utensils;
+  if (category.includes("set")) return Package;
+  return CookingPot;
+}
 
 function RatingStars({ value, label = "Rating" }) {
   const rating = Math.max(0, Math.min(5, Math.round(Number(value || 0))));
@@ -46,19 +156,6 @@ function ProductRating({ product }) {
   </span>;
 }
 
-async function shareProductLink(product) {
-  const url = new URL(`/products/${product.id}`, window.location.origin).href;
-  if (navigator.share) {
-    await navigator.share({ title: product.name, text: product.shortDescription || product.description || "", url });
-    return "shared";
-  }
-  if (navigator.clipboard?.writeText) {
-    await navigator.clipboard.writeText(url);
-    return "copied";
-  }
-  throw new Error("Sharing or copying a product link is not supported in this browser.");
-}
-
 function displaySpecValue(value) {
   if (Array.isArray(value)) return value.join(", ");
   if (value && typeof value === "object") return Object.entries(value).filter(([, entry]) => entry !== "" && entry != null).map(([key, entry]) => `${key}: ${Array.isArray(entry) ? entry.join(", ") : entry}`).join(", ");
@@ -73,14 +170,20 @@ function ProductCard({ product, currency, rates }) {
   const [added, setAdded] = useState(false);
   const [favoriteBusy, setFavoriteBusy] = useState(false);
   const addedTimer = useRef(null);
+  const variant = product.variants?.[0];
+  const shareUrl = new URL(`/products/${product.id}`, window.location.origin).href;
+  const stockLabel = variant?.stockLabel || product.stockLabel;
+  const isOutOfStock = stockLabel === "out of stock" && product.availabilityStatus !== "pre-order";
   const isFavorited = wishlistIds.has(String(product.id));
   useEffect(() => () => window.clearTimeout(addedTimer.current), []);
   function add(event) {
     event.preventDefault();
-    const variant = product.variants?.[0];
-    const stockLabel = variant?.stockLabel || product.stockLabel;
-    if (stockLabel === "out of stock" && product.availabilityStatus !== "pre-order") {
+    if (isOutOfStock) {
       notify("This product is currently unavailable", "error");
+      return;
+    }
+    if (!user) {
+      navigate("/login", { state: { from: `${window.location.pathname}${window.location.search}` } });
       return;
     }
     const cart = cartItems();
@@ -129,15 +232,16 @@ function ProductCard({ product, currency, rates }) {
       setFavoriteBusy(false);
     }
   }
-  async function share() {
-    try {
-      const result = await shareProductLink(product);
-      if (result === "copied") notify("Product link copied", "success");
-    } catch (reason) {
-      if (reason?.name !== "AbortError") notify(messageOf(reason), "error");
-    }
+  function share() {
+    if (typeof navigator.share !== "function") return;
+    void navigator.share({ title: product.name, url: shareUrl }).catch((reason) => {
+      if (reason?.name !== "AbortError") console.error("Product sharing failed", reason);
+    });
   }
-  return <article className="store-product">
+  return <article className="store-product" onClick={(event) => {
+    if (event.target.closest("a, button")) return;
+    navigate(`/products/${product.id}`);
+  }}>
     <Link to={`/products/${product.id}`} className="store-product-image">
       {imageOf(product) ? <img src={imageOf(product)} alt={product.name} loading="lazy"/> : <Flame size={38}/>}
     </Link>
@@ -152,9 +256,16 @@ function ProductCard({ product, currency, rates }) {
     <div className="store-product-body">
       <div className="store-product-brand">{product.brand || "NK Gupta Stores"} <span>·</span> {product.category?.name || "Kitchenware"}</div>
       <Link to={`/products/${product.id}`} className="store-product-title">{product.name}</Link>
-      <ProductRating product={product}/>
-      <div className="store-price-row"><strong>{formatPrice(product.sellingPrice, currency, rates)}</strong>{product.discountPercent > 0 && <span className="store-discount">{product.discountPercent}% off</span>}</div>
-      <div className="store-product-bottom"><StatusBadge value={product.availabilityStatus === "pre-order" ? "pre-order" : product.stockLabel}/><Button onClick={add}>Add to cart</Button></div>
+      <Link to={`/products/${product.id}`} className="store-product-info-link" aria-label={`View rating and price for ${product.name}`}>
+        <ProductRating product={product}/>
+        <div className="store-price-row"><strong>{formatPrice(product.sellingPrice, currency, rates)}</strong>{product.discountPercent > 0 && <span className="store-discount">{product.discountPercent}% off</span>}</div>
+      </Link>
+      <div className="store-product-bottom">
+        <Link to={`/products/${product.id}`} className="store-product-status-link" aria-label={`View ${product.name} product details: ${product.availabilityStatus === "pre-order" ? "pre-order" : product.stockLabel}`}>
+          <StatusBadge value={product.availabilityStatus === "pre-order" ? "pre-order" : product.stockLabel}/>
+        </Link>
+        <Button onClick={add} disabled={isOutOfStock}>{user ? "Add to cart" : "Sign in to add"}</Button>
+      </div>
       <small className={`store-add-confirmation${added ? " is-visible" : ""}`} role="status" aria-live="polite">{added ? "Added to cart" : ""}</small>
     </div>
     <Toast toast={toast} dismiss={dismiss}/>
@@ -168,23 +279,49 @@ export function StoreLayout() {
   const [currency, setCurrency] = useState(user?.currencyPreference || localStorage.getItem("ims-currency") || "NPR");
   const [rates, setRates] = useState({ NPR: 1, INR: 0.625, USD: 0.0071 });
   const [advertisements, setAdvertisements] = useState([]);
+  const [sponsoredAds, setSponsoredAds] = useState([]);
+  const [supportPhone, setSupportPhone] = useState("");
+  const [businessHours, setBusinessHours] = useState("");
+  const [supportOpen, setSupportOpen] = useState(false);
+  const [supportLauncherTop, setSupportLauncherTop] = useState(null);
+  const [supportView, setSupportView] = useState("chat");
+  const [supportThread, setSupportThread] = useState(null);
+  const [supportMessage, setSupportMessage] = useState("");
+  const [supportLoading, setSupportLoading] = useState(false);
+  const [supportSending, setSupportSending] = useState(false);
+  const [supportError, setSupportError] = useState("");
   const [query, setQuery] = useState("");
   const [count, setCount] = useState(() => cartItems().reduce((sum, item) => sum + Number(item.quantity || 0), 0));
   const [wishlistIds, setWishlistIds] = useState(() => new Set());
   const [wishlistReady, setWishlistReady] = useState(false);
   const [error, setError] = useState("");
-  const cartDock = useRef(null);
+  const floatingCartDock = useRef(null);
+  const supportLauncherDrag = useRef(null);
+  const suppressSupportLauncherClick = useRef(false);
+  const accountTab = new URLSearchParams(location.search).get("tab") || "";
   const search = new URLSearchParams(location.search).get("search") || "";
+  const bottomLinks = {
+    forYou: location.pathname === "/home",
+    categories: location.pathname === "/categories" || location.pathname === "/products" || location.pathname.startsWith("/products/") || location.pathname.startsWith("/collections/") || location.pathname.startsWith("/brands/"),
+    messages: location.pathname === "/account" && accountTab === "messages",
+    cart: location.pathname === "/cart",
+    account: location.pathname === "/account" && accountTab !== "messages",
+  };
+  const isCartShortcutVisible = count > 0 && ["/home", "/products", "/categories"].includes(location.pathname);
+  const accountHref = user?.role === "admin" ? "/admin" : user ? "/account" : "/login";
+  const messagesHref = user?.role === "admin" ? "/admin/store-tools" : user ? "/account?tab=messages" : "/login";
+  const displaySupportPhone = supportPhone.replace(/\D/g, "").length >= 8 ? supportPhone : SUPPORT_DUMMY_PHONE;
+  const supportPhoneHref = `tel:${displaySupportPhone.replace(/[^\d+]/g, "")}`;
   useEffect(() => setQuery(search), [search]);
   useEffect(() => {
     let active = true;
-    if (user?.role !== "customer") {
+    if (user?.role !== "customer" || location.pathname === "/account") {
       setWishlistIds(new Set());
       setWishlistReady(true);
       return () => { active = false; };
     }
     setWishlistReady(false);
-    api.get("/account/wishlist").then(({ data }) => {
+    fetchWishlist(user?.id || user?._id).then(({ data }) => {
       if (!active) return;
       const rows = data?.data?.data || data?.data || [];
       setWishlistIds(new Set((Array.isArray(rows) ? rows : []).map((item) => String(item.id || item._id))));
@@ -194,16 +331,19 @@ export function StoreLayout() {
       if (active) setWishlistReady(true);
     });
     return () => { active = false; };
-  }, [user?.id, user?._id, user?.role]);
+  }, [location.pathname, user?.id, user?._id, user?.role]);
   useEffect(() => {
-    api.get("/public/currency").then(({ data }) => {
+    fetchStoreConfiguration().then((data) => {
       setRates(data.data || data);
       setAdvertisements(data.advertisements || (data.advertisement ? [data.advertisement] : []));
+      setSponsoredAds(Array.isArray(data.sponsoredAds) ? data.sponsoredAds : []);
+      setSupportPhone(data.supportPhone || "");
+      setBusinessHours(data.businessHours || "");
     }).catch((reason) => setError(messageOf(reason)));
     const update = (event) => {
       setCount(cartItems().reduce((sum, item) => sum + Number(item.quantity || 0), 0));
       const { source, image } = event.detail || {};
-      const target = cartDock.current;
+      const target = floatingCartDock.current;
       if (!source || !target || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
       const sourceRect = source.getBoundingClientRect();
       const targetRect = target.getBoundingClientRect();
@@ -228,13 +368,87 @@ export function StoreLayout() {
       const animation = flyer.animate([
         { transform: "translate(0, 0) scale(1)", opacity: 1 },
         { transform: `translate(${deltaX}px, ${deltaY}px) scale(.25)`, opacity: 0.25 }
-      ], { duration: 650, easing: "cubic-bezier(.2,.75,.3,1)" });
+      ], { duration: 1600, easing: "cubic-bezier(.42,0,.58,1)" });
       animation.onfinish = () => flyer.remove();
       animation.oncancel = () => flyer.remove();
     };
     window.addEventListener("ims:cart", update);
     return () => window.removeEventListener("ims:cart", update);
   }, []);
+  useEffect(() => {
+    if (!supportOpen || user?.role !== "customer") return undefined;
+    let active = true;
+    setSupportLoading(true);
+    setSupportError("");
+    api.get("/account/messages").then(({ data }) => {
+      if (active) setSupportThread(data?.data || null);
+    }).catch((error) => {
+      if (active) setSupportError(messageOf(error));
+    }).finally(() => {
+      if (active) setSupportLoading(false);
+    });
+    return () => { active = false; };
+  }, [supportOpen, user?.id, user?._id, user?.role]);
+  async function sendSupportMessage(event) {
+    event.preventDefault();
+    const body = supportMessage.trim();
+    if (!body || supportSending) return;
+    setSupportSending(true);
+    setSupportError("");
+    try {
+      const { data } = await api.post("/account/messages", { body });
+      setSupportThread(data?.data || null);
+      setSupportMessage("");
+    } catch (error) {
+      setSupportError(messageOf(error));
+    } finally {
+      setSupportSending(false);
+    }
+  }
+  function startSupportLauncherDrag(event) {
+    if (event.button !== 0) return;
+    const rect = event.currentTarget.getBoundingClientRect();
+    supportLauncherDrag.current = {
+      pointerId: event.pointerId,
+      startY: event.clientY,
+      startTop: rect.top,
+      moved: false,
+    };
+    event.currentTarget.setPointerCapture(event.pointerId);
+  }
+  function moveSupportLauncher(event) {
+    const drag = supportLauncherDrag.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    const deltaY = event.clientY - drag.startY;
+    if (!drag.moved && Math.abs(deltaY) < 4) return;
+    drag.moved = true;
+    const maxTop = window.innerHeight - event.currentTarget.offsetHeight - 12;
+    setSupportLauncherTop(Math.min(maxTop, Math.max(12, drag.startTop + deltaY)));
+  }
+  function endSupportLauncherDrag(event) {
+    const drag = supportLauncherDrag.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    supportLauncherDrag.current = null;
+    if (drag.moved) {
+      suppressSupportLauncherClick.current = true;
+      window.setTimeout(() => { suppressSupportLauncherClick.current = false; }, 0);
+    }
+  }
+  function moveSupportLauncherByKey(event) {
+    if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+    event.preventDefault();
+    const rect = event.currentTarget.getBoundingClientRect();
+    const nextTop = rect.top + (event.key === "ArrowUp" ? -24 : 24);
+    const maxTop = window.innerHeight - rect.height - 12;
+    setSupportLauncherTop(Math.min(maxTop, Math.max(12, nextTop)));
+  }
+  function toggleSupportLauncher() {
+    if (suppressSupportLauncherClick.current) {
+      suppressSupportLauncherClick.current = false;
+      return;
+    }
+    setSupportOpen((open) => !open);
+  }
   function changeCurrency(value) {
     setCurrency(value);
     localStorage.setItem("ims-currency", value);
@@ -273,13 +487,14 @@ export function StoreLayout() {
     rates,
     setCurrency: changeCurrency,
     advertisements,
+    sponsoredAds,
     wishlistIds,
     wishlistReady,
     toggleWishlist,
   };
   return <div className="store-shell">
     <header className="store-header">
-      <Link to="/products" className="store-logo" aria-label="NK Gupta Stores products"><span className="store-logo-mark">NK</span><span><b>NK Gupta Stores</b><small>Kitchenware · Pokhara, Nepal</small></span></Link>
+      <Link to="/home" className="store-logo" aria-label="NK Gupta Stores For You"><span className="store-logo-mark">NK</span><span><b>NK Gupta Stores</b><small>Kitchenware · Pokhara, Nepal</small></span></Link>
       <div className="store-search-column">
         <form className="store-search" onSubmit={(event) => { event.preventDefault(); navigate(`/products?search=${encodeURIComponent(query.trim())}`); }}>
           <Search size={17}/><input aria-label="Search products" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search products, brands and categories"/><button type="submit">Search</button>
@@ -287,30 +502,95 @@ export function StoreLayout() {
       </div>
       <div className="store-header-actions">
         <label className="currency-select"><span className="sr-only">Currency</span><select aria-label="Currency" value={currency} onChange={(event) => changeCurrency(event.target.value)}><option value="NPR">NPR</option><option value="INR">INR</option><option value="USD">USD</option></select></label>
-        <Link to="/cart" className="store-cart"><ShoppingCart size={18}/><span>Cart</span><b>{count}</b></Link>
-        {user ? <Link to={user.role === "admin" ? "/admin" : "/account"} className="store-account">{user.role === "admin" ? "Admin" : "My account"}</Link> : <div className="store-auth-links"><Link to="/login">Sign in</Link><Link to="/register">Create account</Link></div>}
+        {!user && <div className="store-auth-links"><Link to="/login">Sign in</Link><Link to="/register">Create account</Link></div>}
+        <Link to="/cart" className={`store-header-cart${bottomLinks.cart ? " active" : ""}`} aria-label={count > 0 ? `Cart, ${count} items` : "Cart"} title="Cart">
+          <ShoppingCart size={21} aria-hidden="true"/>
+          {count > 0 && <b aria-hidden="true">{count > 99 ? "99+" : count}</b>}
+        </Link>
       </div>
     </header>
-    <Link
-      ref={cartDock}
-      to="/cart"
-      className={`store-floating-cart${count > 0 && location.pathname !== "/cart" ? " is-visible" : ""}`}
-      aria-label={`View cart, ${count} ${count === 1 ? "item" : "items"}`}
-      aria-hidden={count === 0 || location.pathname === "/cart"}
-      tabIndex={count === 0 || location.pathname === "/cart" ? -1 : 0}
-    >
-      <ShoppingCart size={20} aria-hidden="true"/>
-      <span>Cart</span>
-      <b aria-live="polite">{count}</b>
-    </Link>
     <nav className="store-nav" aria-label="Store navigation">
       <div className="store-nav-links">
-        <NavLink to="/products">All products</NavLink><NavLink to="/home">Home</NavLink><NavLink to="/campaigns">Offers</NavLink><NavLink to="/my-orders">Order history</NavLink>
+        <NavLink to="/home" end className="store-bottom-duplicate-link">For You</NavLink>
+        <NavLink to="/products">Shop All</NavLink>
+        <NavLink to="/categories" end className="store-bottom-duplicate-link">Categories</NavLink>
+        <Link to={messagesHref} className={`store-desktop-nav-link${bottomLinks.messages || (user?.role === "admin" && location.pathname === "/admin/store-tools") ? " active" : ""}`}>Messages</Link>
+        <Link to={accountHref} className={`store-desktop-nav-link${bottomLinks.account || (user?.role === "admin" && location.pathname.startsWith("/admin")) ? " active" : ""}`}>Account</Link>
+        <NavLink to="/my-orders" className={({ isActive }) => `store-order-history-link${isActive ? " active" : ""}`}><ClipboardList size={15} aria-hidden="true"/><span>Order history</span></NavLink>
       </div>
-      <NavLink to="/about" className={({ isActive }) => `store-nav-about${isActive ? " active" : ""}`}>About NK Gupta Stores</NavLink>
+      <NavLink to="/about" className={({ isActive }) => `store-nav-about${isActive ? " active" : ""}`}>About</NavLink>
+    </nav>
+    <nav className="store-bottom-nav" aria-label="Store shortcuts">
+      <Link to="/home" className={bottomLinks.forYou ? "is-active" : ""} aria-current={bottomLinks.forYou ? "page" : undefined}><Sparkles size={21} aria-hidden="true"/><span>For You</span></Link>
+      <Link to="/categories" className={location.pathname === "/categories" || bottomLinks.categories ? "is-active" : ""} aria-current={location.pathname === "/categories" || bottomLinks.categories ? "page" : undefined}><LayoutGrid size={21} aria-hidden="true"/><span>Categories</span></Link>
+      <Link to={messagesHref} className={bottomLinks.messages ? "is-active" : ""} aria-current={bottomLinks.messages ? "page" : undefined}><MessageCircle size={21} aria-hidden="true"/><span>Messages</span></Link>
+      <Link to="/cart" className={`store-bottom-cart${bottomLinks.cart ? " is-active" : ""}`} aria-current={bottomLinks.cart ? "page" : undefined}><ShoppingCart size={21} aria-hidden="true"/><span>Cart</span>{count > 0 && <b aria-label={`${count} items in cart`}>{count > 99 ? "99+" : count}</b>}</Link>
+      <Link to={accountHref} className={bottomLinks.account ? "is-active" : ""} aria-current={bottomLinks.account ? "page" : undefined}><UserRound size={21} aria-hidden="true"/><span>Account</span></Link>
     </nav>
     {error && <div className="store-error" role="status">{error}</div>}
     <main className="store-main"><Outlet context={storeContext}/></main>
+    <Link ref={floatingCartDock} to="/cart" className={`store-floating-cart${isCartShortcutVisible ? " is-visible" : ""}`} aria-label={`View cart, ${count} ${count === 1 ? "item" : "items"}`} aria-hidden={!isCartShortcutVisible} tabIndex={isCartShortcutVisible ? 0 : -1}>
+      <ShoppingCart size={19} aria-hidden="true"/>
+      <span>View cart</span>
+      <b>{count > 99 ? "99+" : count}</b>
+    </Link>
+    {supportOpen && <section className="store-support-panel" role="dialog" aria-label="Contact support">
+      <header className="store-support-panel-header">
+        <Headset size={21} aria-hidden="true"/>
+        <div><b>SUPPORT</b><span>NK Gupta Stores customer care</span></div>
+          <a className="store-support-call-button" href={supportPhoneHref}><Phone size={14} aria-hidden="true"/>Call</a>
+        <button type="button" className="store-support-close" onClick={() => setSupportOpen(false)} aria-label="Close support"><X size={20}/></button>
+      </header>
+        <a className="store-support-phone" href={supportPhoneHref}><Phone size={15} aria-hidden="true"/><span>Prefer to call? <b>{displaySupportPhone}</b></span></a>
+        <div className="store-support-tabs" role="tablist" aria-label="Support options">
+          <button type="button" role="tab" aria-selected={supportView === "chat"} onClick={() => setSupportView("chat")}>Chat</button>
+          <button type="button" role="tab" aria-selected={supportView === "faq"} onClick={() => setSupportView("faq")}>FAQs</button>
+        </div>
+        {supportView === "faq"
+          ? <div className="store-support-faqs" role="tabpanel">
+            {storeFaqs.map(([question, answer]) => <details key={question}><summary>{question}</summary><p>{answer}</p></details>)}
+          </div>
+          : <div className="store-support-chat" role="tabpanel">
+            {user?.role === "customer" ? <>
+              <div className="store-support-messages" aria-live="polite">
+                {supportLoading && <span className="store-support-muted">Loading your conversation…</span>}
+                {!supportLoading && !supportThread?.messages?.length && <span className="store-support-muted">Ask us about a product, order, delivery, or return.</span>}
+                {supportThread?.messages?.map((message, index) => <article className={`store-support-message ${message.role === "admin" ? "from-store" : "from-customer"}`} key={message._id || `${message.createdAt}-${index}`}>
+                  <b>{message.role === "admin" ? "NK Gupta Stores" : "You"}</b><p>{message.body}</p>
+                  {message.createdAt && <small>{new Date(message.createdAt).toLocaleString()}</small>}
+                </article>)}
+              </div>
+              {supportError && <p className="store-support-error" role="alert">{supportError}</p>}
+              <form className="store-support-compose" onSubmit={sendSupportMessage}>
+                <textarea aria-label="Message support" value={supportMessage} onChange={(event) => setSupportMessage(event.target.value)} placeholder="Write a message..." maxLength={2000} required/>
+                <Button type="submit" disabled={supportSending || !supportMessage.trim()}>{supportSending ? "Sending..." : "Send"}</Button>
+              </form>
+            </> : <div className="store-support-panel-content">
+              <span className="store-support-signin-icon"><MessageCircle size={28} aria-hidden="true"/></span>
+              <h2>Sign in to chat with support</h2>
+              <p>Sign in to your account to start a conversation with our support team.</p>
+              <Button type="button" onClick={() => { setSupportOpen(false); navigate("/login", { state: { from: `${location.pathname}${location.search}` } }); }}>Sign in</Button>
+            </div>}
+          </div>}
+        {businessHours && <small className="store-support-hours">Support hours: {businessHours}</small>}
+    </section>}
+    <button
+      type="button"
+      className={`store-support-launcher${supportOpen ? " is-open" : ""}`}
+      style={supportLauncherTop === null ? undefined : { top: `${supportLauncherTop}px`, bottom: "auto" }}
+      onPointerDown={startSupportLauncherDrag}
+      onPointerMove={moveSupportLauncher}
+      onPointerUp={endSupportLauncherDrag}
+      onPointerCancel={endSupportLauncherDrag}
+      onKeyDown={moveSupportLauncherByKey}
+      onClick={toggleSupportLauncher}
+      aria-label={supportOpen ? "Close support chat" : "Contact support"}
+      aria-expanded={supportOpen}
+      aria-keyshortcuts="ArrowUp ArrowDown"
+      title="Drag vertically to reposition"
+    >
+      {supportOpen ? <X size={22} aria-hidden="true"/> : <Headset size={22} aria-hidden="true"/>}
+    </button>
     <footer className="store-footer">
       <div className="store-footer-main">
         <section className="store-footer-brand">
@@ -364,59 +644,91 @@ export function StoreLayout() {
 }
 
 function useStoreContext() {
-  return useOutletContext() || { currency: "NPR", rates: { NPR: 1 }, wishlistIds: new Set(), wishlistReady: true, toggleWishlist: async () => null };
+  return useOutletContext() || { currency: "NPR", rates: { NPR: 1 }, advertisements: [], sponsoredAds: [], wishlistIds: new Set(), wishlistReady: true, toggleWishlist: async () => null };
 }
 
 export function StoreHome() {
-  const { currency, rates } = useStoreContext();
-  const [data, setData] = useState(null);
+  const { currency, rates, advertisements, sponsoredAds } = useStoreContext();
+  const cachedHomeData = getCachedStorefrontData("store:home");
+  const [data, setData] = useState(() => cachedHomeData ? storeHomeViewData(cachedHomeData) : null);
   const [error, setError] = useState("");
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(cachedHomeData === undefined);
   useEffect(() => {
-    Promise.all([
-      api.get("/public/products", { params: { limit: 8, sort: "newest" } }),
-      api.get("/public/categories"),
-      api.get("/public/campaigns"),
-      api.get("/public/top-sales", { params: { limit: 4 } }),
-    ]).then(([products, categories, campaigns, topSales]) => setData({
-      products: products.data.data || [],
-      categories: categories.data.data || [],
-      campaigns: campaigns.data.data || [],
-      topSales: topSales.data.data || [],
-      testimonials: [...(products.data.data || []), ...(topSales.data.data || [])]
-        .flatMap((product) => product.reviews || [])
-        .filter((review, index, reviews) => review.comment && reviews.findIndex((item) => item.comment === review.comment) === index),
-    })).catch((reason) => setError(messageOf(reason))).finally(() => setLoading(false));
+    let active = true;
+    fetchStoreHomeData().then((homeData) => {
+      if (!active) return;
+      setData(storeHomeViewData(homeData));
+    }).catch((reason) => { if (active) setError(messageOf(reason)); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
   }, []);
   const featured = data?.products?.[0];
+  const sponsoredProducts = advertisements.filter(isStorefrontProduct).slice(0, 4);
+  const visibleSponsoredAds = sponsoredAds.filter((ad) => ad.imageUrl).slice(0, 8);
   if (loading) return <Spinner label="Loading the store..."/>;
   if (error) return <section className="store-section"><EmptyState title="Storefront is unavailable" text={error}/></section>;
   return <div className="store-home-page">
     <section className="store-hero">
-      <div className="store-hero-copy"><span className="store-eyebrow">MADE FOR EVERYDAY COOKING</span><h1>Kitchen essentials for the heart of your home.</h1><p>Discover genuine cookware and kitchenware from NK Gold and Action Flame, with delivery across Pokhara and secure checkout.</p><div className="store-hero-actions"><Link to="/products" className="store-primary-link">Shop all products <ArrowRight size={17}/></Link></div><div className="store-proof"><span><b>2</b> trusted brands</span><span><b>Pokhara</b> local delivery</span><span><b>NPR</b> clear prices</span></div></div>
-      <div className="store-hero-art">{featured && imageOf(featured) ? <img src={imageOf(featured)} alt={featured.name}/> : <div className="store-hero-placeholder"><Store size={82}/><span>Kitchen essentials</span></div>}<div className="store-hero-float"><small>FEATURED</small><b>{featured?.name || "Kitchenware for your home"}</b>{featured && <span>{formatPrice(featured.sellingPrice, currency, rates)}</span>}</div></div>
+      <div className="store-hero-copy"><span className="store-eyebrow">GOOD TO COOK, EVERY DAY</span><h1>Make every meal feel like home.</h1><p>Explore thoughtfully selected cookware and kitchen essentials from NK Gold and Action Flame, with convenient delivery across Pokhara.</p><div className="store-hero-actions"><Link to="/products" className="store-primary-link">Shop kitchen essentials <ArrowRight size={17}/></Link><Link to="/categories" className="store-hero-secondary-link">Explore categories</Link></div><div className="store-proof"><span><b>2</b> trusted brands</span><span><b>Pokhara</b> local delivery</span><span><b>NPR</b> clear prices</span></div></div>
+      <div className="store-hero-art"><img src={kitchenShowcase} alt="Illustration of a cooking pot, pan and saucepan"/><div className="store-hero-float"><small>FEATURED THIS WEEK</small><b>{featured?.name || "Kitchenware for your home"}</b>{featured && <span>{formatPrice(featured.sellingPrice, currency, rates)}</span>}</div></div>
     </section>
-    <section className="store-section store-category-section"><div className="store-section-heading"><div><span className="store-eyebrow">EXPLORE THE RANGE</span><h2>Shop by category</h2></div><Link to="/products">View all <ArrowRight size={15}/></Link></div><div className="store-categories">{data.categories.map((category) => <Link key={category.id} to={`/products?category=${encodeURIComponent(category.slug)}`} className="store-category"><span>{category.name.slice(0, 1)}</span><b>{category.name}</b></Link>)}</div></section>
+    <section className="store-section store-category-section" id="store-categories"><div className="store-section-heading"><div><span className="store-eyebrow">EXPLORE THE RANGE</span><h2>Shop by category</h2></div><Link to="/categories">View all <ArrowRight size={15}/></Link></div><div className="store-categories">{data.categories.map((category) => { const Icon = categoryIcon(category.name); return <Link key={category.id} to={`/products?category=${encodeURIComponent(category.slug)}`} className="store-category"><span><Icon size={22} strokeWidth={1.8} aria-hidden="true"/></span><b>{category.name}</b></Link>; })}</div></section>
     {data.campaigns.length > 0 && <section className="store-section"><div className="store-section-heading"><div><span className="store-eyebrow">LIMITED-TIME OFFERS</span><h2>Current offers</h2></div><Link to="/campaigns">All offers <ArrowRight size={15}/></Link></div><div className="store-campaigns">{data.campaigns.slice(0, 2).map((campaign) => <Link to="/campaigns" className="store-campaign" key={campaign.id}>{campaign.bannerImage && <img src={campaign.bannerImage.startsWith("/") ? `${apiOrigin}${campaign.bannerImage}` : campaign.bannerImage} alt=""/>}<div><small>STORE OFFER</small><h3>{campaign.title}</h3>{campaign.percentDiscount > 0 && <b>Save {campaign.percentDiscount}% on selected products</b>}</div></Link>)}</div></section>}
+    {visibleSponsoredAds.length > 0 && <section className="store-section store-sponsored-section" aria-label="Sponsored"><div className="store-section-heading"><div><span className="store-eyebrow">SPONSORED</span><h2>From our partners</h2></div></div><div className="store-sponsored-ad-list">{visibleSponsoredAds.map((ad, index) => {
+      const destination = ad.linkUrl || "/products";
+      const content = <><span className="store-sponsored-ad-image"><img src={assetUrl(ad.imageUrl)} alt=""/></span><span className="store-sponsored-ad-copy"><small>SPONSORED</small><b>{ad.title}</b>{ad.description && <span>{ad.description}</span>}<strong>Explore <ArrowRight size={15}/></strong></span></>;
+      return /^https:\/\//i.test(destination)
+        ? <a href={destination} target="_blank" rel="noopener noreferrer" className="store-sponsored-ad-card" key={ad.id || `${ad.title}-${index}`}>{content}</a>
+        : <Link to={destination.startsWith("/") && !destination.startsWith("//") ? destination : "/products"} className="store-sponsored-ad-card" key={ad.id || `${ad.title}-${index}`}>{content}</Link>;
+    })}</div></section>}
     <ProductShelf title="Recently added" eyebrow="NEW IN STORE" products={data.products} currency={currency} rates={rates}/>
     <ProductShelf title="Top sellers" eyebrow="CUSTOMER FAVOURITES" products={data.topSales} currency={currency} rates={rates}/>
+    {sponsoredProducts.length > 0 && <section className="store-section store-sponsored-section" aria-label="Featured products"><div className="store-section-heading"><div><span className="store-eyebrow">SHOP HIGHLIGHTS</span><h2>Featured products</h2></div><Link to="/products">See all <ArrowRight size={15}/></Link></div><div className="store-sponsored-list">{sponsoredProducts.map((product) => <Link to={`/products/${product.id}`} className="store-sponsored-card" key={product.id}><span className="store-sponsored-image">{imageOf(product) && <img src={imageOf(product)} alt=""/>}</span><span className="store-sponsored-copy"><small>FEATURED · {product.brand || "NK Gupta Stores"}</small><b>{product.name}</b><span>{product.category?.name || "Kitchen essentials"}</span><strong>{formatPrice(product.sellingPrice, currency, rates)} <ArrowRight size={15}/></strong></span></Link>)}</div></section>}
     <section className="store-brand-banners"><Link to="/brands/nk-gold"><span className="store-eyebrow">TRUSTED QUALITY</span><h2>NK Gold</h2><p>Reliable kitchen essentials with a golden standard of quality.</p><b>Shop NK Gold <ArrowRight size={15}/></b></Link><Link to="/brands/action-flame"><span className="store-eyebrow">MADE FOR EVERYDAY</span><h2>Action Flame</h2><p>Practical cookware made for everyday performance.</p><b>Shop Action Flame <ArrowRight size={15}/></b></Link></section>
-    <section className="store-section store-trust-section"><div className="store-section-heading"><div><span className="store-eyebrow">THE NK GUPTA PROMISE</span><h2>Why shop with us</h2></div></div><div className="store-trust-grid"><article><b>Genuine products</b><p>Quality kitchenware from NK Gold and Action Flame.</p></article><article><b>Pokhara delivery</b><p>Local delivery arranged by our store team.</p></article><article><b>Easy returns</b><p>Get help from our team if something is not right.</p></article><article><b>Secure checkout</b><p>Your order details are handled with care.</p></article></div></section>
+    <section className="store-section store-trust-section"><div className="store-section-heading"><div><span className="store-eyebrow">THE NK GUPTA PROMISE</span><h2>Why shop with us</h2><p>Everyday essentials, backed by local service.</p></div></div><div className="store-trust-grid">
+      <article><span className="store-trust-icon"><BadgeCheck size={23} aria-hidden="true"/></span><div><h3>Genuine products</h3><p>Quality kitchenware from NK Gold and Action Flame.</p></div></article>
+      <article><span className="store-trust-icon"><MapPin size={23} aria-hidden="true"/></span><div><h3>Pokhara delivery</h3><p>Local delivery arranged by our store team.</p></div></article>
+      <article><span className="store-trust-icon"><RotateCcw size={23} aria-hidden="true"/></span><div><h3>Easy returns</h3><p>Get help from our team if something is not right.</p></div></article>
+      <article><span className="store-trust-icon"><ShieldCheck size={23} aria-hidden="true"/></span><div><h3>Secure checkout</h3><p>Your order details are handled with care.</p></div></article>
+    </div></section>
     {data.testimonials.length > 0 && <section className="store-section store-testimonials"><div className="store-section-heading"><div><span className="store-eyebrow">CUSTOMER EXPERIENCES</span><h2>Kind words from our customers</h2></div></div><div className="store-testimonial-grid">{data.testimonials.slice(0, 3).map((review, index) => <article key={`${review.createdAt || ""}-${index}`}><RatingStars value={review.rating || 5}/><p>“{review.comment}”</p><b>NK Gupta Stores customer</b></article>)}</div></section>}
+  </div>;
+}
+
+export function StoreCategories() {
+  const cachedCategories = getCachedStorefrontData("public:categories");
+  const [categories, setCategories] = useState(cachedCategories || []);
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(cachedCategories === undefined);
+  useEffect(() => {
+    fetchStoreCategories()
+      .then(setCategories)
+      .catch((reason) => setError(messageOf(reason)))
+      .finally(() => setLoading(false));
+  }, []);
+  if (loading) return <Spinner label="Loading categories..."/>;
+  if (error) return <section className="store-category-directory"><EmptyState title="Categories are unavailable" text={error}/></section>;
+  return <div className="store-category-directory">
+    <div className="store-breadcrumb"><Link to="/home">For You</Link><span>/</span><b>Categories</b></div>
+    <header className="store-category-directory-hero">
+      <div><span className="store-eyebrow">SHOP BY CATEGORY</span><h1>Find the right kitchen essentials.</h1><p>Choose a category to see only the products in that collection.</p></div>
+      <Link to="/products" className="store-primary-link">Shop all products <ArrowRight size={16}/></Link>
+    </header>
+    {categories.length ? <section className="store-category-directory-grid" aria-label="Product categories">
+      {categories.map((category) => {
+        const Icon = categoryIcon(category.name);
+        const image = assetUrl(category.image);
+        return <Link to={`/products?category=${encodeURIComponent(category.slug)}`} className="store-category-directory-card" key={category.id}>
+          <span className="store-category-directory-image">{image ? <img src={image} alt=""/> : <Icon size={42} strokeWidth={1.6} aria-hidden="true"/>}</span>
+          <span className="store-category-directory-title"><b>{category.name}</b><ArrowRight size={17} aria-hidden="true"/></span>
+        </Link>;
+      })}
+    </section> : <EmptyState title="No categories found"/>}
   </div>;
 }
 
 export function StoreAbout() {
   const [openFaqs, setOpenFaqs] = useState(() => new Set());
-  const faqs = [
-    ["What is NK Gupta Stores?", "NK Gupta Stores is a Pokhara-based kitchenware store serving customers across Nepal."],
-    ["Which brands can I find here?", "The store features NK Gold kitchen essentials and Action Flame products for everyday use."],
-    ["What product categories are available?", "Browse cookware, gas stoves, kitchen sets, kitchen tools, pressure cookers, and stainless steel products."],
-    ["Are prices visible before I sign in?", "Yes. Product prices and active campaign offers are shown to everyone."],
-    ["How do I place an order?", "Browse All products, add items to your cart, and continue through checkout. The checkout page shows the payment options currently available."],
-    ["How can I view my order history or contact the store?", "Sign in and open Order history to review your orders and delivery status. You can also use your customer account tools for messages or return requests."],
-    ["Are INR and USD prices live exchange rates?", "No. NPR is the base currency, and INR/USD display values use manually managed rates rather than live exchange rates."],
-  ];
   function toggleFaq(index) {
     setOpenFaqs((current) => {
       const next = new Set(current);
@@ -426,7 +738,7 @@ export function StoreAbout() {
     });
   }
   return <div className="store-about-page">
-    <div className="store-breadcrumb"><Link to="/home">Home</Link><span>/</span><b>About NK Gupta Stores</b></div>
+    <div className="store-breadcrumb"><Link to="/home">For You</Link><span>/</span><b>About NK Gupta Stores</b></div>
     <section className="store-about-hero">
       <div>
         <span className="store-eyebrow">ABOUT NK GUPTA STORES</span>
@@ -451,7 +763,7 @@ export function StoreAbout() {
         <p>Quick answers about our store, products, ordering, and prices.</p>
       </div>
       <div className="store-about-faq-list">
-        {faqs.map(([question, answer], index) => {
+        {storeFaqs.map(([question, answer], index) => {
           const isOpen = openFaqs.has(index);
           const answerId = `store-about-faq-answer-${index}`;
           return <article className={`store-about-faq-item${isOpen ? " open" : ""}`} key={question}>
@@ -483,21 +795,44 @@ export function StoreCatalog() {
   const routeBrand = routeParams.brand === "nk-gold" ? "NK Gold" : routeParams.brand === "action-flame" ? "Action Flame" : "";
   const brand = params.get("brand") || routeBrand;
   const collection = params.get("collection") || routeParams.collection || (location.pathname === "/collections/new" ? "new" : location.pathname === "/collections/top-sales" ? "top-sales" : "");
-  const [products, setProducts] = useState([]);
-  const [categories, setCategories] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const page = Number(params.get("page") || 1);
+  const endpoint = collection === "new" ? "/public/new" : collection === "top-sales" ? "/public/top-sales" : "/public/products";
+  const query = { search: search || undefined, category: category || undefined, brand: brand || undefined, page, limit: 100 };
+  const productsCacheKey = storeProductsCacheKey(endpoint, query);
+  const cachedProducts = getCachedStorefrontData(productsCacheKey);
+  const cachedCategories = getCachedStorefrontData("public:categories");
+  const [products, setProducts] = useState(cachedProducts || []);
+  const [categories, setCategories] = useState(cachedCategories || []);
+  const [loading, setLoading] = useState(cachedProducts === undefined);
   const [error, setError] = useState("");
   const [activeAdvertisement, setActiveAdvertisement] = useState(0);
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const advertisementListRef = useRef(null);
-  const page = Number(params.get("page") || 1);
   const selectedCategoryName = categories.find((item) => item.slug === category)?.name || "All categories";
   useEffect(() => {
-    setLoading(true); setError("");
-    const endpoint = collection === "new" ? "/public/new" : collection === "top-sales" ? "/public/top-sales" : "/public/products";
-    const query = { search: search || undefined, category: category || undefined, brand: brand || undefined, page, limit: 100 };
-    api.get(endpoint, { params: query }).then(({ data }) => setProducts(data.data || [])).catch((reason) => setError(messageOf(reason))).finally(() => setLoading(false));
-  }, [search, category, brand, collection, page]);
-  useEffect(() => { api.get("/public/categories").then(({ data }) => setCategories(data.data || [])).catch((reason) => setError(messageOf(reason))); }, []);
+    let active = true;
+    const cached = getCachedStorefrontData(productsCacheKey);
+    setProducts(cached || []);
+    setLoading(cached === undefined);
+    setError("");
+    fetchStoreProducts(endpoint, query).then((items) => {
+      if (active) setProducts(items);
+    }).catch((reason) => {
+      if (active) setError(messageOf(reason));
+    }).finally(() => {
+      if (active) setLoading(false);
+    });
+    return () => { active = false; };
+  }, [productsCacheKey]);
+  useEffect(() => {
+    let active = true;
+    fetchStoreCategories().then((items) => {
+      if (active) setCategories(items);
+    }).catch((reason) => {
+      if (active) setError(messageOf(reason));
+    });
+    return () => { active = false; };
+  }, []);
   useEffect(() => {
     setActiveAdvertisement(0);
     advertisementListRef.current?.scrollTo({ left: 0 });
@@ -512,7 +847,7 @@ export function StoreCatalog() {
     }, 5000);
     return () => window.clearInterval(timer);
   }, [advertisements.length]);
-  const heading = collection === "new" ? "New arrivals" : collection === "top-sales" ? "Top sellers" : brand ? brand.replace("-", " ") : "All products";
+  const heading = collection === "new" ? "New arrivals" : collection === "top-sales" ? "Top sellers" : brand ? brand.replace("-", " ") : category ? categories.find((item) => item.slug === category)?.name || "Category products" : "All products";
   function update(key, value) {
     const next = new URLSearchParams(params);
     if (value) next.set(key, value); else next.delete(key);
@@ -552,11 +887,17 @@ export function StoreCatalog() {
   }
   const brandOptions = ["NK Gold", "Action Flame"];
   return <div className="store-catalog-page">
-    <div className="store-breadcrumb"><Link to="/home">Home</Link><span>/</span><b>{heading}</b></div>
+    <div className="store-breadcrumb"><Link to="/home">For You</Link><span>/</span><b>{heading}</b></div>
     <section className="store-catalog-top">
       <div className="store-catalog-intro">
-        <div className="store-catalog-heading"><span className="store-eyebrow">KITCHEN ESSENTIALS</span><h1>{heading}</h1><p>Browse our collection and find the right products for your home.</p></div>
-        <div className="store-catalog-filter-row" aria-label="Product filters">
+        <div className="store-catalog-heading">
+          <span className="store-eyebrow">KITCHEN ESSENTIALS</span><h1>{heading}</h1>
+          <button type="button" className="store-catalog-filter-toggle" aria-label={`${filtersOpen ? "Hide" : "Show"} product filters`} aria-expanded={filtersOpen} aria-controls="store-catalog-filters" onClick={() => setFiltersOpen((open) => !open)}>
+            <span><SlidersHorizontal size={16} aria-hidden="true"/>Filters</span><span>{filtersOpen ? "Hide" : "Show"}</span>
+          </button>
+          <p>Browse our collection and find the right products for your home.</p>
+        </div>
+        <div id="store-catalog-filters" className={`store-catalog-filter-row${filtersOpen ? " is-open" : ""}`} aria-label="Product filters">
           <fieldset className="store-catalog-filter-group">
             <legend>Browse</legend>
             <div className="store-browse-filter-options">{[["", "All products"], ["new", "New arrivals"], ["top-sales", "Top sellers"]].map(([value, label]) => <label key={label}><input type="checkbox" checked={(collection || "") === value} onChange={(event) => updateCollection(event.target.checked ? value : "")}/><span>{label}</span></label>)}</div>
@@ -574,7 +915,7 @@ export function StoreCatalog() {
           </details>
         </div>
       </div>
-      {advertisements.length > 0 && <section className="store-catalog-ad-panel" aria-label="Featured products">
+      {advertisements.length > 0 && !category && <section className="store-catalog-ad-panel" aria-label="Featured products">
         {advertisements.length > 1 && <div className="store-catalog-ad-controls">
             <span>{activeAdvertisement + 1} / {advertisements.length}</span>
             <button type="button" aria-label="Previous featured product" onClick={() => moveAdvertisement(-1)}><ChevronLeft size={16}/></button>
@@ -662,6 +1003,7 @@ export function StoreProductDetail() {
     const variant = product.variants?.find((item) => String(item.id || item._id || "") === selectedVariantId);
     const stockLabel = variant?.stockLabel || product.stockLabel;
     if (stockLabel === "out of stock" && product.availabilityStatus !== "pre-order") return notify("This product is currently unavailable", "error");
+    if (!user) return navigate("/login", { state: { from: `${location.pathname}${location.search}` } });
     const cart = cartItems();
     const variantId = variant?.id || variant?._id;
     const existing = cart.find((item) => String(item.productId || item.id || item._id) === String(product.id) && String(item.variantId || "") === String(variantId || ""));
@@ -704,15 +1046,6 @@ export function StoreProductDetail() {
   const specificationRows = product.specs && !Array.isArray(product.specs)
     ? Object.entries(product.specs).filter(([, value]) => value !== "" && value != null).map(([key, value]) => [key, Array.isArray(value) ? value.join(", ") : value])
     : (product.specs || []).map((spec) => [spec.key, spec.value]);
-  function toggleCompare() {
-    const next = compareIds.includes(product.id)
-      ? compareIds.filter((productId) => productId !== product.id)
-      : compareIds.length < 3 ? [...compareIds, product.id] : null;
-    if (!next) return notify("Compare up to three products at a time", "error");
-    setCompareIds(next);
-    localStorage.setItem("ims-compare", JSON.stringify(next));
-    notify(next.includes(product.id) ? "Added to compare" : "Removed from compare");
-  }
   async function toggleFavorite() {
     if (!user) return navigate("/login", { state: { from: `${location.pathname}${location.search}` } });
     if (!isCustomer) return notify("Favorites are available to customer accounts", "error");
@@ -736,20 +1069,24 @@ export function StoreProductDetail() {
     <Toast toast={toast} dismiss={dismiss}/>
     <div className="store-product-detail-page">
       <nav className="store-breadcrumb" aria-label="Breadcrumb">
-        <Link to="/home">Home</Link><span>/</span><Link to="/products">Products</Link><span>/</span><b>{product.name}</b>
+        <Link to="/home">For You</Link><span>/</span><Link to="/products">Categories</Link><span>/</span><b>{product.name}</b>
       </nav>
       <section className="store-detail">
         <div className={`store-detail-image${zoomed ? " is-zoomed" : ""}`} onClick={() => setZoomed((value) => !value)} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") setZoomed((value) => !value); }} role="button" tabIndex={0} aria-label={zoomed ? "Zoom out product image" : "Zoom in product image"}>
-          <div className="store-detail-image-glow"/>
           <div className="store-detail-image-topline"><span>{product.brand}</span>{product.isNew && <b>NEW ARRIVAL</b>}</div>
           {image ? <img src={image.startsWith("/") ? `${apiOrigin}${image}` : image} alt={product.name}/> : <Flame size={72}/>}
           <div className="store-detail-image-caption"><span>NK GUPTA STORES</span><b>{product.category?.name || "Kitchenware"}</b></div>
-          <span className="store-detail-zoom-label">Click image to {zoomed ? "zoom out" : "zoom in"}</span>
         </div>
         <div className="store-detail-info">
           <div className="store-detail-label-row">
             <span className="store-eyebrow">{product.brand} · {product.category?.name || "Kitchenware"}</span>
-            <div className="store-detail-feature-tags">{product.featured && <span>Featured</span>}{(product.isNew || product.isNewArrival) && <span>New</span>}</div>
+            <div className="store-detail-header-actions">
+              <div className="store-detail-feature-tags">{product.featured && <span>Featured</span>}{(product.isNew || product.isNewArrival) && <span>New</span>}</div>
+              <div className="store-detail-quick-actions">
+                <Button type="button" variant="ghost" className="store-detail-icon-action" onClick={toggleFavorite} disabled={favoriteBusy || (isCustomer && !wishlistReady)} aria-label={isFavorited ? "Remove from favorites" : "Add to favorites"} title={isFavorited ? "Remove from favorites" : "Add to favorites"} aria-pressed={isFavorited}><Heart size={16} fill={isFavorited ? "currentColor" : "none"} aria-hidden="true"/></Button>
+                <Button type="button" variant="ghost" className="store-detail-icon-action" onClick={share} aria-label={`Share ${product.name}`} title="Share product"><Share2 size={16} aria-hidden="true"/></Button>
+              </div>
+            </div>
           </div>
           <h1>{product.name}</h1>
           <p>{product.shortDescription || product.description || "A quality kitchenware product from NK Gupta Stores."}</p>
@@ -770,8 +1107,13 @@ export function StoreProductDetail() {
           <div className="store-detail-status"><StatusBadge value={stockLabel || product.availabilityStatus || "in stock"}/><span>{stockLabel === "out of stock" ? (product.availabilityStatus === "pre-order" ? "Available for pre-order" : "Currently out of stock") : stockLabel === "low stock" ? "Limited stock remaining" : "Available to order"}</span></div>
           {(selectedVariant?.sku || product.sku) && <small className="store-sku">SKU {selectedVariant?.sku || product.sku}{attributeLabel ? ` · ${attributeLabel}` : ""}</small>}
           <div className="store-detail-purchase">
-            <label className="store-quantity"><span>Quantity</span><div className="store-quantity-stepper"><button type="button" aria-label="Decrease quantity" disabled={quantity <= 1} onClick={() => setQuantity((value) => Math.max(1, value - 1))}>−</button><input type="number" min="1" max="50" value={quantity} onChange={(event) => setQuantity(Math.min(50, Math.max(1, Number(event.target.value) || 1)))}/><button type="button" aria-label="Increase quantity" disabled={quantity >= 50} onClick={() => setQuantity((value) => Math.min(50, value + 1))}>+</button></div></label>
-            <div className="store-detail-actions">{stockLabel === "out of stock" && product.availabilityStatus !== "pre-order" ? <Link to={isCustomer ? requestHref : "/login"} state={!isCustomer ? { from: `/products/${id}` } : undefined} className="store-primary-link">Request this product</Link> : <Button onClick={add}><ShoppingCart size={16} aria-hidden="true"/>Add to cart</Button>}<Button variant="ghost" onClick={toggleFavorite} disabled={favoriteBusy || (isCustomer && !wishlistReady)} aria-pressed={isFavorited}><Heart size={16} fill={isFavorited ? "currentColor" : "none"} aria-hidden="true"/>{isFavorited ? "Saved" : "Add to favorites"}</Button><Button variant="ghost" onClick={share}><Share2 size={16} aria-hidden="true"/>Share</Button><Button variant="ghost" onClick={toggleCompare}>{compareIds.includes(product.id) ? "Remove comparison" : "Compare"}</Button><Link to="/cart" className="store-text-link">Go to cart</Link></div>
+            <div className="store-detail-primary-actions">
+              <label className="store-quantity"><span>Quantity</span><div className="store-quantity-stepper"><button type="button" aria-label="Decrease quantity" disabled={quantity <= 1} onClick={() => setQuantity((value) => Math.max(1, value - 1))}>−</button><input type="number" min="1" max="50" value={quantity} onChange={(event) => setQuantity(Math.min(50, Math.max(1, Number(event.target.value) || 1)))}/><button type="button" aria-label="Increase quantity" disabled={quantity >= 50} onClick={() => setQuantity((value) => Math.min(50, value + 1))}>+</button></div></label>
+              {stockLabel === "out of stock" && product.availabilityStatus !== "pre-order" ? <Link to={isCustomer ? requestHref : "/login"} state={!isCustomer ? { from: `/products/${id}` } : undefined} className="store-primary-link store-detail-request">Request this product</Link> : <Button className="store-detail-add-button" onClick={add}><ShoppingCart size={16} aria-hidden="true"/>{user ? "Add to cart" : "Sign in to add"}</Button>}
+            </div>
+            <div className="store-detail-secondary-actions">
+              <Link to="/cart" className="store-text-link"><ShoppingCart size={14} aria-hidden="true"/>Go to cart</Link>
+            </div>
           </div>
           {product.deliveryNote && <p className="store-detail-note"><b>Delivery</b>{product.deliveryNote}</p>}
         </div>

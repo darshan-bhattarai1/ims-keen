@@ -1,13 +1,9 @@
 const jwt = require('jsonwebtoken');
 const bcrypt = require('bcryptjs');
-const { randomBytes } = require('node:crypto');
+const passport = require('passport');
 const User = require('../models/User');
 const asyncHandler = require('../utils/asyncHandler');
-const {
-  verifyGoogleIdToken,
-  InvalidGoogleCredentialError,
-  GoogleKeysUnavailableError,
-} = require('../services/googleAuthService');
+const { googleOAuthConfigured } = require('../config/passport');
 const {
   verifyFirebasePhoneIdToken,
   verifyFirebaseEmailIdToken,
@@ -142,72 +138,70 @@ exports.firebaseLogin = asyncHandler(async (req, res) => {
   res.json({ data: user, token: tokenFor(user) });
 });
 
-async function linkAndSaveGoogleUser(user, googleSub) {
-  if (!user.googleId) {
-    if (!user.emailVerified) {
-      // Rotate password and tokenVersion so any pre-hijacking registrant loses access.
-      user.password = randomBytes(32).toString('base64url');
-    }
-    user.googleId = googleSub;
-  }
-  user.emailVerified = true;
-  user.emailVerifiedAt ||= new Date();
-  await user.save();
-  return user;
+function frontendOrigin() {
+  return (process.env.CLIENT_ORIGIN || 'http://localhost:5180').split(',')[0].trim();
 }
 
-exports.googleLogin = asyncHandler(async (req, res) => {
-  const clientId = process.env.GOOGLE_CLIENT_ID;
-  if (!clientId) return res.status(503).json({ message: 'Google sign-in is not configured' });
-
-  let identity;
+function localReturnPath(value) {
+  if (typeof value !== 'string' || !value.startsWith('/') || value.startsWith('//') || value.includes('\\')) return '/shop';
   try {
-    identity = await verifyGoogleIdToken(req.body.credential, clientId);
-  } catch (error) {
-    if (error instanceof InvalidGoogleCredentialError) {
-      return res.status(401).json({ message: 'Google sign-in failed. Please try again.' });
-    }
-    if (error instanceof GoogleKeysUnavailableError) {
-      return res.status(503).json({ message: 'Google sign-in is temporarily unavailable' });
-    }
-    throw error;
+    const url = new URL(value, 'https://store.invalid');
+    return url.origin === 'https://store.invalid' ? `${url.pathname}${url.search}${url.hash}` : '/shop';
+  } catch {
+    return '/shop';
   }
+}
 
-  let user = await User.findOne({ googleId: identity.sub }).select('+googleId');
-  if (!user) user = await User.findOne({ email: identity.email }).select('+googleId');
-  if (user) {
-    if (!user.isActive || user.role !== 'customer') {
-      return res.status(403).json({ message: 'This account cannot sign in using Google' });
-    }
-    if (user.googleId && user.googleId !== identity.sub) {
-      return res.status(409).json({ message: 'This email is already linked to another Google account' });
-    }
-    await linkAndSaveGoogleUser(user, identity.sub);
-  } else {
-    try {
-      user = await User.create({
-        name: identity.name,
-        email: identity.email,
-        googleId: identity.sub,
-        emailVerified: true,
-        emailVerifiedAt: new Date(),
-        password: randomBytes(32).toString('base64url'),
-      });
-    } catch (error) {
-      if (error.code !== 11000) throw error;
-      user = await User.findOne({ $or: [{ googleId: identity.sub }, { email: identity.email }] }).select('+googleId');
-      if (!user) throw error;
-      if (!user.isActive || user.role !== 'customer') {
-        return res.status(403).json({ message: 'This account cannot sign in using Google' });
-      }
-      if (user.googleId && user.googleId !== identity.sub) {
-        return res.status(409).json({ message: 'This email is already linked to another Google account' });
-      }
-      await linkAndSaveGoogleUser(user, identity.sub);
-    }
+exports.startGoogleLogin = (req, res, next) => {
+  if (!googleOAuthConfigured()) return res.redirect(303, `${frontendOrigin()}/login?googleError=1`);
+  if (req.query.consent !== '1' || req.query.adult !== '1') {
+    return res.status(400).json({ message: 'Please accept the store policies and confirm your age before continuing' });
   }
+  req.session.regenerate((error) => {
+    if (error) return next(error);
+    req.session.googleReturnTo = localReturnPath(req.query.returnTo);
+    req.session.save((saveError) => {
+      if (saveError) return next(saveError);
+      passport.authenticate('google', { session: false, prompt: 'select_account' })(req, res, next);
+    });
+  });
+};
 
-  res.json({ data: user, token: tokenFor(user) });
+exports.finishGoogleLogin = (req, res, next) => {
+  if (!req.user || req.user.role !== 'customer' || !req.user.isActive) {
+    return res.redirect(303, `${frontendOrigin()}/login?googleError=1`);
+  }
+  req.session.googleUserId = req.user.id;
+  req.session.save((error) => {
+    if (error) return next(error);
+    res.setHeader('Cache-Control', 'no-store');
+    res.redirect(303, `${frontendOrigin()}/auth/google/callback`);
+  });
+};
+
+exports.exchangeGoogleLogin = asyncHandler(async (req, res, next) => {
+  const allowedOrigins = (process.env.CLIENT_ORIGIN || 'http://localhost:5180').split(',').map((origin) => origin.trim());
+  if (!allowedOrigins.includes(req.get('origin'))) {
+    return res.status(403).json({ message: 'Google sign-in exchange origin is not allowed' });
+  }
+  const userId = req.session?.googleUserId;
+  const returnTo = localReturnPath(req.session?.googleReturnTo);
+  if (!userId) return res.status(401).json({ message: 'Google sign-in session has expired; please try again' });
+  const user = await User.findById(userId);
+  req.session.destroy((error) => {
+    if (error) return next(error);
+    res.clearCookie('ims.oauth.sid', {
+      path: '/api/auth',
+      httpOnly: true,
+      secure: process.env.NODE_ENV === 'production',
+      sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax',
+    });
+    if (!user || !user.isActive || user.role !== 'customer') {
+      return res.status(401).json({ message: 'This account cannot sign in using Google' });
+    }
+    res.setHeader('Cache-Control', 'no-store');
+    return res.json({ data: user, token: tokenFor(user), returnTo });
+  });
 });
 
 exports.verifyPhone = asyncHandler(async (req, res) => {

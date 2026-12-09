@@ -52,7 +52,6 @@ const authRegister = z.object({
 }).strict();
 
 const authLogin = z.object({ email, password: z.string().min(1).max(128) }).strict();
-const authGoogle = z.object({ credential: z.string().min(1).max(8192) }).strict();
 const authPasswordResetCheck = z.object({
   email,
   role: z.enum(['customer', 'admin']),
@@ -175,8 +174,8 @@ const orderCreate = z.object({
   customerId: objectId.optional(),
   items: z.array(orderItem).min(1).max(50),
   paymentMethod: z.enum(['cod', 'online']).optional(),
-  shippingAddress: z.union([text(500), z.object({ street: optionalText(300), city: optionalText(100), country: optionalText(100) })]).optional(),
-  deliveryAddress: z.union([text(500), z.object({ street: optionalText(300), city: optionalText(100), country: optionalText(100) })]).optional(),
+  shippingAddress: z.union([text(500), z.object({ street: optionalText(300), province: optionalText(100), district: optionalText(100), city: optionalText(100), ward: optionalText(20), landmark: optionalText(200), country: optionalText(100) })]).optional(),
+  deliveryAddress: z.union([text(500), z.object({ street: optionalText(300), province: optionalText(100), district: optionalText(100), city: optionalText(100), ward: optionalText(20), landmark: optionalText(200), country: optionalText(100) })]).optional(),
   discount: nonNegative.optional(),
   tax: nonNegative.optional(),
   notes: optionalText(1000),
@@ -249,6 +248,22 @@ const settingsUpdate = z.object({
   }).optional(),
   advertisedProducts: z.array(objectId).optional(),
   advertisedProduct: objectId.nullable().optional(),
+  sponsoredAds: z.array(z.object({
+    title: text(140).min(1),
+    description: optionalText(300),
+    imageUrl: imageUrl.refine((value) => Boolean(value), 'A sponsored image is required'),
+    linkUrl: optionalText(1000).refine((value) => {
+      if (!value) return true;
+      try {
+        const destination = new URL(value, 'https://store.invalid');
+        return value.startsWith('/')
+          ? destination.origin === 'https://store.invalid'
+          : /^https:\/\//i.test(value) && destination.protocol === 'https:';
+      } catch {
+        return false;
+      }
+    }, 'Destination must be a site path or an HTTPS URL'),
+  }).strict()).max(8).optional(),
 });
 
 const currencyPreference = z.object({ currencyPreference: z.enum(['NPR', 'INR', 'USD']) }).strict();
@@ -310,7 +325,6 @@ const orderTracking = z.object({
 module.exports = {
   authRegister,
   authLogin,
-  authGoogle,
   authPasswordResetCheck,
   authPhoneVerify,
   authAdminPhoneLogin,

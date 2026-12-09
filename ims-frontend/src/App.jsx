@@ -3,19 +3,20 @@ import { Link, Navigate, Outlet, Route, Routes, useLocation, useNavigate, useNav
 import {
   Activity, AlertTriangle, ArrowLeft, ArrowRight, ArrowUpRight, BarChart3, Boxes, Check, ChevronDown, CircleDollarSign,
   ClipboardList, CreditCard, Download, Flame, GitCompareArrows, LayoutDashboard, LogOut,
-  Menu, Package, Plus, Printer, Search, Settings, ShoppingBag, ShoppingCart, Star, Truck, Users, X
+  MapPin, Menu, Package, Plus, Printer, Search, Settings, ShoppingBag, ShoppingCart, Star, Truck, Users, X
 } from "lucide-react";
 import { Area, AreaChart, CartesianGrid, Cell, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import api, { messageOf } from "./api";
 import { useAuth } from "./auth";
 import { Button, DataTable, EmptyState, Modal, SearchBox, Spinner, StatCard, StatusBadge, Toast, money, useToast } from "./components";
-import { StoreAbout, StoreCatalog, StoreCampaigns, StoreHome, StoreLayout, StoreProductDetail, cartItems, saveCart } from "./Storefront";
+import { StoreAbout, StoreCatalog, StoreCampaigns, StoreCategories, StoreHome, StoreLayout, StoreProductDetail, cartItems, saveCart } from "./Storefront";
+import { getDistricts, getLocalLevelTypeById, getLocalLevels, getProvinces } from "@itzsa/nepal-geo-data";
 import CustomerAccount from "./CustomerAccount";
 import AdminStoreTools from "./AdminStoreTools";
 import PhoneVerificationPage from "./PhoneVerification";
 import EmailVerificationPage from "./EmailVerification";
 import { PrivacyPolicyPage, TermsAndConditionsPage } from "./LegalPages";
-import AccountSetupProgress from "./AccountSetupProgress";
+import ProgressSteps from "./ProgressSteps";
 import {
   firebaseEmailErrorMessage, sendFirebaseEmailVerification, sendFirebasePasswordResetEmail,
   signInFirebaseEmailUser, signInOrCreateFirebaseEmailUser,
@@ -34,6 +35,13 @@ const ADMIN_LINKS = [
 ];
 const CUSTOMER_LINKS = [["Shop", [["Products", "/shop", ShoppingBag], ["Cart", "/cart", ShoppingCart], ["Order history", "/my-orders", ClipboardList]]]];
 const BRAND_COLORS = ["var(--store-red)", "var(--store-gold)", "#405579", "#55a478", "#8b70c3"];
+const NEPAL_PROVINCES = getProvinces().map(({ id, nameEn }) => ({
+  id,
+  value: nameEn.replace(/\s+Pradesh$/i, ""),
+  label: nameEn,
+}));
+const normalizeProvinceName = (value) => String(value || "").replace(/\s+(?:province|pradesh)$/i, "").trim().toLowerCase();
+const CHECKOUT_STEPS = ["Items in cart", "Delivery address", "Payment", "Confirm"];
 const unwrap = (result) => {
   const data = result?.data ?? result;
   return Array.isArray(data) ? data : data?.data ?? data?.results ?? data?.items ?? data?.[Object.keys(data || {}).find((key) => Array.isArray(data[key]))] ?? [];
@@ -41,6 +49,7 @@ const unwrap = (result) => {
 const idOf = (item) => item?._id || item?.id;
 const val = (item, ...keys) => keys.map((key) => item?.[key]).find((entry) => entry !== undefined && entry !== null);
 const productPrice = (product) => Number(product?.sellingPrice ?? product?.price ?? 0);
+const SECTION_SCROLL_DURATION_MS = 1000;
 const variantName = (item) => {
   const label = String(item?.variantLabel || val(item?.variant, "label") || "").trim();
   const attributes = item?.variantAttributes || val(item?.variant, "attributes") || {};
@@ -55,6 +64,52 @@ const productImage = (product) => {
 };
 const roleHome = (role) => role === "admin" ? "/admin" : role === "customer" ? "/shop" : "/";
 const isAdmin = (user) => user?.role === "admin";
+
+function scrollToPosition(target) {
+  const maxScroll = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+  const destination = Math.min(Math.max(target, 0), maxScroll);
+  if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    window.scrollTo(0, destination);
+    return () => {};
+  }
+
+  const start = window.scrollY;
+  const distance = destination - start;
+  if (Math.abs(distance) < 1) return () => {};
+
+  let active = true;
+  let frame = 0;
+  const startedAt = performance.now();
+  const stop = () => {
+    if (!active) return;
+    active = false;
+    if (frame) window.cancelAnimationFrame(frame);
+    window.removeEventListener("wheel", stop);
+    window.removeEventListener("touchstart", stop);
+    window.removeEventListener("pointerdown", stop);
+    window.removeEventListener("keydown", cancelOnKey);
+  };
+  const cancelOnKey = (event) => {
+    if (["ArrowDown", "ArrowUp", "PageDown", "PageUp", "Home", "End", " "].includes(event.key)) stop();
+  };
+  const animate = (now) => {
+    if (!active) return;
+    const progress = Math.min((now - startedAt) / SECTION_SCROLL_DURATION_MS, 1);
+    const eased = progress < 0.5
+      ? 4 * progress ** 3
+      : 1 - ((-2 * progress + 2) ** 3) / 2;
+    window.scrollTo(0, start + distance * eased);
+    if (progress === 1) stop();
+    else frame = window.requestAnimationFrame(animate);
+  };
+
+  window.addEventListener("wheel", stop, { passive: true });
+  window.addEventListener("touchstart", stop, { passive: true });
+  window.addEventListener("pointerdown", stop, { passive: true });
+  window.addEventListener("keydown", cancelOnKey);
+  frame = window.requestAnimationFrame(animate);
+  return stop;
+}
 
 function ScrollManager() {
   const location = useLocation();
@@ -80,8 +135,7 @@ function ScrollManager() {
     currentKey.current = location.key;
     const target = navigationType === "POP" ? positions.current.get(location.key) || 0 : 0;
     if (!target) {
-      window.scrollTo(0, 0);
-      return undefined;
+      return scrollToPosition(0);
     }
 
     let active = true;
@@ -181,13 +235,21 @@ function Shell({ title, children }) {
   const location = useLocation();
   const navigate = useNavigate();
   const [query, setQuery] = useState("");
+  useEffect(() => {
+    if (!open) return undefined;
+    const closeOnEscape = (event) => {
+      if (event.key === "Escape") setOpen(false);
+    };
+    window.addEventListener("keydown", closeOnEscape);
+    return () => window.removeEventListener("keydown", closeOnEscape);
+  }, [open]);
   function signOut() {
     logout();
     navigate("/", { replace: true });
   }
   return <div className="app-shell">
     {open && <div className="mobile-shade" onClick={() => setOpen(false)} />}
-    <aside className={`sidebar ${open ? "open" : ""}`}>
+    <aside id="app-navigation" className={`sidebar ${open ? "open" : ""}`}>
       <Link to={roleHome(user?.role)} className="brand-lockup" style={{ textDecoration: "none" }}>
         <div className="brand-mark">NK</div><div><div className="brand-name">NK Gupta Stores</div><div className="brand-caption">INVENTORY MANAGEMENT</div></div>
       </Link>
@@ -200,12 +262,12 @@ function Shell({ title, children }) {
       </div>
     </aside>
     <main className="main-area">
-      <header className="topbar">
-        <div className="topbar-left"><button onClick={() => setOpen(true)} className="icon-btn mobile-toggle"><Menu size={20} /></button><h1>{title}</h1></div>
+      <header className={`topbar${open ? " nav-open" : ""}`}>
+        <div className="topbar-left"><button type="button" onClick={() => setOpen((current) => !current)} className="icon-btn mobile-toggle" aria-label={open ? "Close navigation menu" : "Open navigation menu"} aria-expanded={open} aria-controls="app-navigation"><Menu size={20} /></button><h1>{title}</h1></div>
         <div className="topbar-right">
           {isAdmin(user) && <SearchBox value={query} onChange={(v) => setQuery(v)} onKeyDown={(e) => { if (e.key === "Enter" && query.trim()) navigate(`/admin/products?search=${encodeURIComponent(query.trim())}`); }} placeholder="Search products..." />}
           <div className="user-chip"><div className="avatar">{(user?.name || "N").slice(0, 1).toUpperCase()}</div><span className="user-text">{user?.name || user?.email || user?.role}</span><ChevronDown size={14} color="#9aa1ad" /></div>
-          <Button variant="secondary" className="topbar-logout" onClick={signOut}><LogOut size={15}/><span>Log out</span></Button>
+          <Button variant="secondary" className="topbar-logout" aria-label="Log out" onClick={signOut}><LogOut size={15}/><span>Log out</span></Button>
         </div>
       </header>
       <div className="content">{children}</div>
@@ -229,7 +291,7 @@ function RequiredConsentCheckbox({ id, checked, onChange, label, formId, childre
 }
 
 function AuthPage({ register = false, adminOnly = false }) {
-  const { login, register: signUp, loginWithGoogle, loginWithFirebaseEmail, loginWithFirebasePhone, verifyEmail, logout } = useAuth();
+  const { login, register: signUp, loginWithFirebaseEmail, loginWithFirebasePhone, verifyEmail, logout } = useAuth();
   const role = adminOnly ? "admin" : "customer";
   const [adminMethod, setAdminMethod] = useState("email");
   const [form, setForm] = useState({});
@@ -246,12 +308,9 @@ function AuthPage({ register = false, adminOnly = false }) {
   const [error, setError] = useState("");
   const navigate = useNavigate();
   const location = useLocation();
-  const googleButtonRef = useRef(null);
-  const googleCallbackRef = useRef(null);
   const phoneVerifierRef = useRef(null);
   const phoneAuthRef = useRef(null);
   const phoneRecaptchaRef = useRef(null);
-  const googleClientId = import.meta.env.VITE_GOOGLE_CLIENT_ID;
   const googleConsentComplete = acceptedLegal && confirmedAdult;
   const put = (key, value) => setForm((current) => ({ ...current, [key]: value }));
 
@@ -262,6 +321,14 @@ function AuthPage({ register = false, adminOnly = false }) {
     }, 1000);
     return () => window.clearTimeout(timer);
   }, [phoneResendCooldown]);
+  useEffect(() => {
+    const googleError = new URLSearchParams(location.search).get("googleError");
+    if (googleError === "account") {
+      setError("This Google account can't sign in as a customer. Use an active customer account or sign in at /admin/login.");
+    } else if (googleError === "1") {
+      setError("Google sign-in could not be completed. Please try again.");
+    }
+  }, [location.search]);
   function clearPhoneRecaptcha() {
     phoneVerifierRef.current?.clear();
     phoneVerifierRef.current = null;
@@ -282,71 +349,20 @@ function AuthPage({ register = false, adminOnly = false }) {
     }
     navigate(fallback, { replace: true });
   }
-  googleCallbackRef.current = async (response) => {
+  function startGoogleAuth() {
     if (!acceptedLegal || !confirmedAdult) {
       setError("Please accept the store policies and confirm that you are at least 18 before continuing with Google.");
       return;
     }
-    if (!response?.credential) {
-      setError("Google did not return a sign-in credential. Please try again.");
-      return;
-    }
-    setError("");
     setGoogleBusy(true);
-    try {
-      const current = await loginWithGoogle(response.credential);
-      navigateAfterAuth(current, location.state?.from || roleHome(current.role));
-    } catch (e) {
-      setError(messageOf(e));
-    } finally {
-      setGoogleBusy(false);
-    }
-  };
-  useEffect(() => {
-    if (adminOnly || !googleClientId) return undefined;
-
-    let script = document.getElementById("google-identity-services");
-    const initialize = () => {
-      const googleId = window.google?.accounts?.id;
-      if (!googleId || !googleButtonRef.current) {
-        setError("Google sign-in could not be loaded. Please try again later.");
-        return;
-      }
-      googleId.initialize({
-        client_id: googleClientId,
-        callback: (response) => { void googleCallbackRef.current?.(response); },
-        auto_select: false,
-      });
-      googleId.renderButton(googleButtonRef.current, {
-        type: "standard",
-        theme: "outline",
-        size: "large",
-        text: "continue_with",
-        shape: "rectangular",
-        logo_alignment: "left",
-        width: Math.min(400, Math.floor(googleButtonRef.current.getBoundingClientRect().width)),
-      });
-    };
-    const handleScriptError = () => setError("Google sign-in could not be loaded. Please try again later.");
-
-    if (window.google?.accounts?.id) initialize();
-    else {
-      if (!script) {
-        script = document.createElement("script");
-        script.id = "google-identity-services";
-        script.src = "https://accounts.google.com/gsi/client";
-        script.async = true;
-        script.defer = true;
-      }
-      script.addEventListener("load", initialize);
-      script.addEventListener("error", handleScriptError);
-      if (!script.isConnected) document.head.appendChild(script);
-    }
-    return () => {
-      script?.removeEventListener("load", initialize);
-      script?.removeEventListener("error", handleScriptError);
-    };
-  }, [adminOnly, googleClientId]);
+    setError("");
+    const params = new URLSearchParams({
+      consent: "1",
+      adult: "1",
+      returnTo: location.state?.from || roleHome("customer"),
+    });
+    window.location.assign(`${apiOrigin}/api/auth/google?${params}`);
+  }
 
   async function sendAdminPhoneCode(event) {
     event.preventDefault();
@@ -466,13 +482,12 @@ function AuthPage({ register = false, adminOnly = false }) {
         <span><strong>NK Gupta Stores</strong><small>Kitchen essentials · Pokhara</small></span>
       </Link>
       <div className="auth-header-actions">
-        {!adminOnly && <span>{register ? "Already registered?" : "New to NK Gupta Stores?"} <Link to={register ? "/login" : "/register"}>{register ? "Sign in" : "Create account"}</Link></span>}
-        <Link className="auth-home-link" to="/home">Store home</Link>
+        <Link className="auth-home-link" to="/home">Back to store</Link>
       </div>
     </header>
     <main className="auth-main">
       <section className={`auth-card${register ? " auth-card-signup" : ""}`}>
-        {register && <AccountSetupProgress currentStep={1} />}
+        {register && <ProgressSteps currentStep={1} />}
         <div className="auth-card-intro">
           <span className="auth-card-mark" aria-hidden="true">NK</span>
           <h1>{register ? "Create your account" : adminOnly ? "Administrator sign in" : "Welcome back"}</h1>
@@ -519,33 +534,24 @@ function AuthPage({ register = false, adminOnly = false }) {
               {register && <label className="field"><span>Confirm password</span><input required type="password" autoComplete="new-password" minLength={8} value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} placeholder="Re-enter your password" /></label>}
             </div>
             {error && <div className="auth-error" role="alert">{error}</div>}
+            {!register && <div className="auth-forgot-link"><Link to={adminOnly ? "/admin/forgot-password" : "/forgot-password"}>Forgot password?</Link></div>}
             <Button type="submit" disabled={busy || googleBusy} className="auth-submit">{busy ? "Please wait..." : register ? "Create account" : "Sign in"}</Button>
           </form>}
-          {!register && <div className="auth-forgot-link"><Link to={adminOnly ? "/admin/forgot-password" : "/forgot-password"}>Forgot password?</Link></div>}
           {!register && new URLSearchParams(location.search).get("passwordReset") === "1" && <p className="auth-reset-notice" role="status">Your password was reset. Sign in with your new password.</p>}
           {!adminOnly && <>
             <div className="auth-divider"><span>or continue with</span></div>
-            {googleClientId
-              ? <>
-                <div className="auth-google-gate">
-                  <div
-                    className={`auth-google-button${googleBusy ? " is-busy" : ""}${googleConsentComplete ? "" : " is-gated"}`}
-                    ref={googleButtonRef}
-                    aria-busy={googleBusy}
-                    aria-hidden={!googleConsentComplete}
-                  />
-                  {!googleConsentComplete && <button
-                    type="button"
-                    className="auth-google-disabled"
-                    disabled
-                    aria-describedby="google-consent-required"
-                  >Continue with Google</button>}
-                </div>
-                {!googleConsentComplete && <p id="google-consent-required" className="auth-google-note" role="status">{register ? "Complete the required confirmations before creating an account or continuing with Google." : "To continue with Google, please complete the required confirmations below."}</p>}
-              </>
-              : <p className="auth-google-note" role="status">Google sign-in will be available after setup.</p>}
+            <div className="auth-google-gate">
+              <button
+                type="button"
+                className={`auth-google-disabled${googleBusy ? " is-busy" : ""}`}
+                disabled={googleBusy || !googleConsentComplete}
+                onClick={startGoogleAuth}
+                aria-busy={googleBusy}
+              >{googleBusy ? "Connecting to Google..." : "Continue with Google"}</button>
+            </div>
+            {!googleConsentComplete && <p id="google-consent-required" className="auth-google-note" role="status">{register ? "Complete the required confirmations before creating an account or continuing with Google." : "To continue with Google, please complete the required confirmations below."}</p>}
           </>}
-          {!adminOnly && (register || googleClientId) && <div className="auth-legal-consents">
+          {!adminOnly && <div className="auth-legal-consents">
             <RequiredConsentCheckbox
               id={register ? "signup-legal-consent" : "google-legal-consent"}
               formId={register ? "signup-form" : undefined}
@@ -574,6 +580,29 @@ function AuthPage({ register = false, adminOnly = false }) {
       </section>
     </main>
   </div>;
+}
+
+function GoogleOAuthCallback() {
+  const { completeGoogleLogin } = useAuth();
+  const navigate = useNavigate();
+  const started = useRef(false);
+
+  useEffect(() => {
+    if (started.current) return;
+    started.current = true;
+    completeGoogleLogin().then(({ user, returnTo }) => {
+      const destination = returnTo || roleHome(user.role);
+      if (user.role === "customer" && !user.emailVerified) {
+        navigate("/verify-email", { replace: true, state: { from: destination } });
+      } else if (user.role === "customer" && !user.phoneVerified) {
+        navigate("/verify-phone", { replace: true, state: { from: destination, phone: user.phone || "" } });
+      } else {
+        navigate(destination, { replace: true });
+      }
+    }).catch(() => navigate("/login?googleError=1", { replace: true }));
+  }, [completeGoogleLogin, navigate]);
+
+  return <main className="auth-page"><section className="auth-card" role="status"><Spinner/><p>Finishing Google sign-in...</p></section></main>;
 }
 
 function ForgotPasswordPage({ adminOnly = false }) {
@@ -609,7 +638,7 @@ function ForgotPasswordPage({ adminOnly = false }) {
         <span className="auth-brand-mark" aria-hidden="true">NK</span>
         <span><strong>NK Gupta Stores</strong><small>Kitchen essentials · Pokhara</small></span>
       </Link>
-      <div className="auth-header-actions"><Link to={loginPath}>Sign in</Link><Link className="auth-home-link" to="/home">Store home</Link></div>
+      <div className="auth-header-actions"><Link to={loginPath}>Sign in</Link><Link className="auth-home-link" to="/home">For You</Link></div>
     </header>
     <main className="auth-main">
       <section className="auth-card">
@@ -1166,22 +1195,70 @@ function CustomerShop() {
 function ProductDetailModal({ product, onClose, onAdd }) { const [quantity, setQuantity] = useState(1); return <Modal title="Product details" onClose={onClose}><div className="product-image" style={{ height: 190 }}>{productImage(product) ? <img src={productImage(product)} alt={product.name} onError={(e) => { e.currentTarget.onerror = null; e.currentTarget.src = FALLBACK_IMAGE; }}/> : <Package size={44}/>}</div><h2 style={{ fontSize: 20 }}>{product.name}</h2><div className="muted">{product.brand} · SKU {product.sku || "—"}</div><p style={{ marginTop: 14, fontSize: 13, color: "#697180" }}>{product.description || "Quality kitchenware from NK Gupta Stores, Pokhara."}</p><div className="detail-row"><span>Price</span><b>{money(productPrice(product))}</b></div><div className="detail-row"><span>Availability</span><StatusBadge value={product.availabilityStatus === "pre-order" ? "pre-order" : (product.stock ?? 0) > 0 ? "in stock" : "out of stock"}/></div><div className="detail-row"><span>Available stock</span><span>{product.stock ?? 0}</span></div><label className="field" style={{ marginTop: 14 }}><span>Quantity (1–50)</span><input type="number" min="1" max="50" value={quantity} onChange={(e) => setQuantity(Math.min(50, Math.max(1, Number(e.target.value) || 1)))}/></label><Button onClick={() => onAdd(product, quantity)} disabled={(product.stock ?? 0) < quantity && product.availabilityStatus !== "pre-order"}><ShoppingCart size={15}/>Add to cart</Button></Modal>; }
 
 function CartPage() {
-  const [cart, setCart] = useState(() => cartItems()); const [paymentMethod, setPaymentMethod] = useState("cod"); const [address, setAddress] = useState(""); const [busy, setBusy] = useState(false); const { toast, notify, dismiss } = useToast(); const navigate = useNavigate(); const { user } = useAuth();
+  const [cart, setCart] = useState(() => cartItems()); const [paymentMethod, setPaymentMethod] = useState("cod"); const [address, setAddress] = useState({ province: "", district: "", city: "", ward: "", landmark: "", country: "Nepal" }); const [checkoutStep, setCheckoutStep] = useState(1); const [deliveryAttempted, setDeliveryAttempted] = useState(false); const [busy, setBusy] = useState(false); const [checkoutError, setCheckoutError] = useState(""); const { toast, notify, dismiss } = useToast(); const navigate = useNavigate(); const { user } = useAuth();
+  const checkoutPageRef = useRef(null);
   const [removeIndex, setRemoveIndex] = useState(null);
+  const previousCheckoutStepRef = useRef(checkoutStep);
+  useLayoutEffect(() => {
+    if (previousCheckoutStepRef.current === checkoutStep) return undefined;
+    previousCheckoutStepRef.current = checkoutStep;
+    if (!checkoutPageRef.current) return undefined;
+    const checkoutPage = checkoutPageRef.current;
+    const marginTop = Number.parseFloat(window.getComputedStyle(checkoutPage).scrollMarginTop) || 0;
+    const target = window.scrollY + checkoutPage.getBoundingClientRect().top - marginTop;
+    return scrollToPosition(target);
+  }, [checkoutStep]);
+  const selectedProvince = NEPAL_PROVINCES.find(({ value }) => value === address.province);
+  const districtOptions = selectedProvince ? getDistricts(selectedProvince.id) : [];
+  const selectedDistrict = districtOptions.find(({ nameEn }) => nameEn === address.district);
+  const municipalityOptions = selectedDistrict ? getLocalLevels(selectedDistrict.id) : [];
+  const selectedMunicipality = municipalityOptions.find(({ nameEn }) => nameEn === address.city);
+  const wardOptions = selectedMunicipality
+    ? Array.from({ length: selectedMunicipality.wardCount }, (_, index) => index + 1)
+    : [];
   const total = cart.reduce((sum, p) => sum + productPrice(p) * p.quantity, 0);
   const itemCount = cart.reduce((sum, p) => sum + Number(p.quantity || 0), 0);
+  const formattedAddress = [address.province, address.district, address.city, address.ward && `Ward ${address.ward}`, address.landmark]
+    .filter(Boolean)
+    .join(", ");
   useEffect(() => {
-    if (user?.role !== "customer" || address) return undefined;
+    if (user?.role !== "customer" || address.province || address.district || address.city || address.ward || address.landmark) return undefined;
     let active = true;
     api.get("/account/addresses").then(({ data }) => {
       if (!active) return;
       const saved = data?.data || [];
       const preferred = saved.find((entry) => entry.isDefault) || saved[0];
-      if (preferred?.street) setAddress(preferred.street);
-      else if (user.address) setAddress(user.address);
-    }).catch(() => {});
+      const savedProvince = preferred?.province || user.province;
+      const province = NEPAL_PROVINCES.find(({ value }) => normalizeProvinceName(value) === normalizeProvinceName(savedProvince))?.value || "";
+      const provinceOption = NEPAL_PROVINCES.find(({ value }) => value === province);
+      const district = provinceOption
+        ? getDistricts(provinceOption.id).find(({ nameEn }) => nameEn.toLowerCase() === String(preferred?.district || "").trim().toLowerCase())?.nameEn || ""
+        : "";
+      const districtOption = provinceOption ? getDistricts(provinceOption.id).find(({ nameEn }) => nameEn === district) : undefined;
+      const localLevel = districtOption
+        ? getLocalLevels(districtOption.id).find(({ nameEn }) => nameEn.toLowerCase() === String(preferred?.city || user.city || "").trim().toLowerCase())
+        : undefined;
+      const savedWard = String(preferred?.ward || "").replace(/^ward\s*/i, "");
+      const wardNumber = Number(savedWard);
+      setAddress({
+        province,
+        district,
+        city: localLevel?.nameEn || "",
+        ward: localLevel && Number.isInteger(wardNumber) && wardNumber >= 1 && wardNumber <= localLevel.wardCount ? String(wardNumber) : "",
+        landmark: preferred?.landmark || preferred?.street || user.address || "",
+        country: preferred?.country || "Nepal",
+      });
+    }).catch((error) => {
+      if (!active) return;
+      setCheckoutError(`Saved addresses could not be loaded: ${messageOf(error)}. Enter your delivery details manually.`);
+      setAddress((current) => ({
+        ...current,
+        landmark: current.landmark || user.address || "",
+        province: current.province || NEPAL_PROVINCES.find(({ value }) => normalizeProvinceName(value) === normalizeProvinceName(user.province))?.value || "",
+      }));
+    });
     return () => { active = false; };
-  }, [user?.role, user?.address]);
+  }, [user?.role, user?.address, user?.city, user?.province, address.province, address.district, address.city, address.ward, address.landmark]);
   useEffect(() => {
     if (!cart.length) return;
     let active = true;
@@ -1222,17 +1299,138 @@ function CartPage() {
       });
     return () => { active = false; };
   }, []);
-  function persist(next) { setCart(next); saveCart(next); }
+  function persist(next) { setCart(next); saveCart(next); setCheckoutError(""); }
   function removeCartItem() {
     if (removeIndex === null) return;
     persist(cart.filter((_, index) => index !== removeIndex));
     setRemoveIndex(null);
   }
-  async function checkout() { if (!cart.length) return; if (!user) return navigate("/login", { state: { from: "/cart" } }); const quantities = new Map(); for (const item of cart) { const key = `${item.productId || idOf(item)}:${item.variantId || "default"}`; quantities.set(key, (quantities.get(key) || 0) + Number(item.quantity || 0)); } const invalid = cart.find((p) => p.quantity < 1 || p.quantity > 50 || (p.stockLabel === "out of stock" && p.availabilityStatus !== "pre-order")) || (Array.from(quantities.values()).some((quantity) => quantity > 50) ? cart[0] : null); if (invalid) return notify(`${invalid.name}: check the quantity or availability`, "error"); setBusy(true); try { const r = await api.post("/orders", { items: cart.map((p) => ({ product: p.productId || idOf(p), variantId: p.variantId || undefined, quantity: p.quantity })), paymentMethod, shippingAddress: { street: address, city: "Pokhara", country: "Nepal" } }); const order = r.data?.order || r.data?.data || r.data; persist([]); let paymentError = ""; if (paymentMethod === "online") { try { await api.post(`/payments/${idOf(order)}`, { method: "online" }); } catch (e) { paymentError = messageOf(e); } } notify(paymentError ? "Order placed, but online payment confirmation was not completed" : "Order placed successfully", paymentError ? "error" : "success"); navigate(`/my-orders/${idOf(order)}`, paymentError ? { state: { paymentError } } : undefined); } catch (e) { notify(messageOf(e), "error"); } finally { setBusy(false); } }
+  function getCartBlockers() {
+    const blockers = [];
+    if (!cart.length) blockers.push("Your cart is empty. Add an item before continuing.");
+    const invalidItem = cart.find((item) => !Number.isInteger(Number(item.quantity)) || Number(item.quantity) < 1 || Number(item.quantity) > 50
+      || (item.stockLabel === "out of stock" && item.availabilityStatus !== "pre-order"));
+    if (invalidItem) blockers.push(`${invalidItem.name}: check its quantity or availability before ordering.`);
+    const quantities = new Map();
+    for (const item of cart) {
+      const key = `${item.productId || idOf(item)}:${item.variantId || "default"}`;
+      quantities.set(key, (quantities.get(key) || 0) + Number(item.quantity || 0));
+    }
+    if (Array.from(quantities.values()).some((quantity) => quantity > 50)) {
+      blockers.push("The combined quantity for a product variant cannot exceed 50.");
+    }
+    return blockers;
+  }
+  function getDeliveryBlockers() {
+    const blockers = [];
+    if (!selectedProvince) blockers.push("Select your province.");
+    if (!selectedDistrict) blockers.push("Select a district in your province.");
+    if (!selectedMunicipality) blockers.push("Select a city or municipality in your district.");
+    const wardNumber = Number(address.ward);
+    if (!String(address.ward || "").trim()) blockers.push("Select your ward number.");
+    else if (!selectedMunicipality || !Number.isInteger(wardNumber) || wardNumber < 1 || wardNumber > selectedMunicipality.wardCount) blockers.push("Select a valid ward for the selected municipality.");
+    return blockers;
+  }
+  const deliveryFieldErrors = {
+    province: deliveryAttempted && !selectedProvince ? "Select a province." : "",
+    district: deliveryAttempted && selectedProvince && !selectedDistrict ? "Select a district." : "",
+    city: deliveryAttempted && selectedDistrict && !selectedMunicipality ? "Select a city or municipality." : "",
+    ward: deliveryAttempted && selectedMunicipality && !String(address.ward || "").trim()
+      ? "Select a ward number."
+      : deliveryAttempted && selectedMunicipality
+        && (!Number.isInteger(Number(address.ward)) || Number(address.ward) < 1 || Number(address.ward) > selectedMunicipality.wardCount)
+        ? "Select a valid ward for this municipality."
+        : "",
+  };
+  function getCheckoutBlockers() {
+    const blockers = getCartBlockers();
+    if (!user) blockers.push("Sign in to your customer account before placing an order.");
+    if (user) blockers.push(...getDeliveryBlockers());
+    return blockers;
+  }
+  function canNavigateToCheckoutStep(step) {
+    if (step <= checkoutStep) return true;
+    if (step > checkoutStep + 1) return false;
+    if (step === 2) return getCartBlockers().length === 0;
+    if (!user || getDeliveryBlockers().length) return false;
+    return step === 3 || (step === 4 && Boolean(paymentMethod));
+  }
+  function navigateCheckoutStep(step) {
+    if (step > checkoutStep && !canNavigateToCheckoutStep(step)) {
+      setCheckoutError(checkoutStep === 1
+        ? "Add an available item to your cart before continuing."
+        : !user ? "Sign in before continuing to payment."
+          : "Complete the required delivery details before continuing.");
+      return;
+    }
+    setCheckoutError("");
+    setCheckoutStep(step);
+  }
+  function continueCheckout() {
+    if (checkoutStep === 1 && getCartBlockers().length) {
+      setCheckoutError("Add an available item to your cart before continuing.");
+      return;
+    }
+    if (checkoutStep === 2 && !user) {
+      navigate("/login", { state: { from: "/cart" } });
+      return;
+    }
+    if (checkoutStep === 2 && getDeliveryBlockers().length) {
+      setDeliveryAttempted(true);
+      setCheckoutError("");
+      return;
+    }
+    navigateCheckoutStep(checkoutStep + 1);
+  }
+  const checkoutBlockers = getCheckoutBlockers();
+  async function checkout() {
+    if (!user) return navigate("/login", { state: { from: "/cart" } });
+    const blockers = getCheckoutBlockers();
+    if (blockers.length) {
+      if (getDeliveryBlockers().length) {
+        setCheckoutStep(2);
+        setDeliveryAttempted(true);
+        setCheckoutError("");
+      } else {
+        setCheckoutError(blockers[0]);
+      }
+      return;
+    }
+    setCheckoutError("");
+    setBusy(true);
+    try {
+      const response = await api.post("/orders", {
+        items: cart.map((item) => ({
+          product: item.productId || idOf(item),
+          variantId: item.variantId || undefined,
+          quantity: item.quantity,
+        })),
+        paymentMethod,
+        shippingAddress: address,
+      });
+      const order = response.data?.order || response.data?.data || response.data;
+      persist([]);
+      let paymentError = "";
+      if (paymentMethod === "online") {
+        try {
+          await api.post(`/payments/${idOf(order)}`, { method: "online" });
+        } catch (error) {
+          paymentError = messageOf(error);
+        }
+      }
+      navigate(`/my-orders/${idOf(order)}`, {
+        state: { orderConfirmation: true, ...(paymentError ? { paymentError } : {}) },
+      });
+    } catch (error) {
+      setCheckoutError(messageOf(error));
+    } finally {
+      setBusy(false);
+    }
+  }
   return <>
     <Toast toast={toast} dismiss={dismiss}/>
-    <div className="store-checkout-page">
-      <header className="store-checkout-heading">
+    <div ref={checkoutPageRef} className="store-checkout-page">
+      {checkoutStep === 1 && <header className="store-checkout-heading">
         <div>
           <span className="store-eyebrow">YOUR ORDER</span>
           <h1>Your cart</h1>
@@ -1242,29 +1440,44 @@ function CartPage() {
           <span className="store-checkout-count-icon"><ShoppingBag size={19}/></span>
           <span><b>{itemCount}</b><small>{itemCount === 1 ? "item in cart" : "items in cart"}</small></span>
         </div>
-      </header>
+      </header>}
 
-      <div className="store-checkout-grid">
-        <section className="store-cart-panel">
+      <ProgressSteps
+        currentStep={checkoutStep}
+        steps={CHECKOUT_STEPS}
+        heading="Checkout"
+        ariaLabel="Checkout steps"
+        className="store-checkout-progress"
+        onStepSelect={navigateCheckoutStep}
+        canNavigateToStep={canNavigateToCheckoutStep}
+      />
+
+      <div className={`store-checkout-grid ${checkoutStep === 1 ? "is-cart-step" : "is-checkout-step"}`}>
+        {checkoutStep === 1 && <section className="store-cart-panel">
           <div className="store-cart-panel-heading">
             <div><span className="store-checkout-step">01</span><div><h2>Items in your cart</h2><p>Adjust quantities or remove items below.</p></div></div>
             <Link to="/products">Continue shopping <ArrowUpRight size={15}/></Link>
           </div>
           {cart.length ? <div className="store-cart-items">
-            {cart.map((p, i) => <article className="store-cart-item" key={`${p.productId}-${i}`}>
-              <div className="store-cart-item-image">
-                {productImage(p) ? <img src={productImage(p)} alt={p.name}/> : <Package size={28}/>}
-              </div>
-              <div className="store-cart-item-info">
-                <span className="store-cart-brand">{p.brand || "NK Gupta Stores"}</span>
-                <h3>{p.name}</h3>
-                {variantName(p) && <small className="store-cart-variant">{variantName(p)}</small>}
-                <p>{money(p.price ?? p.sellingPrice)} each</p>
-                <StatusBadge value={p.availabilityStatus === "pre-order" ? "pre-order" : p.stockLabel || (Number(p.stock || 0) > 0 ? "in stock" : "out of stock")}/>
-              </div>
+            {cart.map((p, i) => <article className="store-cart-item" key={`${p.productId}-${i}`} onClick={(event) => {
+              if (event.target.closest("a, .store-cart-item-controls")) return;
+              navigate(`/products/${p.productId || idOf(p)}`);
+            }}>
+              <Link to={`/products/${p.productId || idOf(p)}`} className="store-cart-item-product" aria-label={`View ${p.name} product details`}>
+                <div className="store-cart-item-image">
+                  {productImage(p) ? <img src={productImage(p)} alt={p.name}/> : <Package size={28}/>}
+                </div>
+                <div className="store-cart-item-info">
+                  <span className="store-cart-brand">{p.brand || "NK Gupta Stores"}</span>
+                  <h3>{p.name}</h3>
+                  {variantName(p) && <small className="store-cart-variant">{variantName(p)}</small>}
+                  <p>{money(p.price ?? p.sellingPrice)} each</p>
+                  <StatusBadge value={p.availabilityStatus === "pre-order" ? "pre-order" : p.stockLabel || (Number(p.stock || 0) > 0 ? "in stock" : "out of stock")}/>
+                </div>
+              </Link>
               <div className="store-cart-item-controls">
                 <label><span>Qty</span><input aria-label={`Quantity for ${p.name}`} className="select" type="number" min="1" max="50" value={p.quantity} onChange={(e) => { const quantity = Number(e.target.value); if (quantity < 1 || quantity > 50) return notify("Choose a quantity between 1 and 50", "error"); const next = [...cart]; next[i].quantity = quantity; persist(next); }}/></label>
-                <b>{money(productPrice(p) * p.quantity)}</b>
+                <Link to={`/products/${p.productId || idOf(p)}`} className="store-cart-item-total-link" aria-label={`View ${p.name} product details`}>{money(productPrice(p) * p.quantity)}</Link>
                 <button className="store-cart-remove" type="button" aria-label={`Remove ${p.name} from cart`} onClick={() => setRemoveIndex(i)}><X size={15}/></button>
               </div>
             </article>)}
@@ -1279,26 +1492,56 @@ function CartPage() {
             <div><CreditCard size={17}/><span><b>Cash on delivery available</b><small>Pay when your order arrives</small></span></div>
             <div><Package size={17}/><span><b>Right-size your order</b><small>Order from one item to a maximum of 50 per product</small></span></div>
           </div>
-        </section>
+          {checkoutError && <div className="store-checkout-error" role="alert">{checkoutError}</div>}
+          <div className="store-checkout-navigation">
+            <Button className="store-checkout-submit" onClick={continueCheckout}>Continue to delivery address <ArrowRight size={16}/></Button>
+          </div>
+        </section>}
 
-        <section className="store-checkout-panel">
+        {checkoutStep > 1 && <section className="store-checkout-panel">
           <div className="store-checkout-panel-heading">
-            <span className="store-checkout-step">02</span>
-            <div><span className="store-eyebrow">ORDER DETAILS</span><h2>Checkout</h2></div>
+            <span className="store-checkout-step">{String(checkoutStep).padStart(2, "0")}</span>
+            <div><span className="store-eyebrow">STEP {checkoutStep} OF {CHECKOUT_STEPS.length}</span><h2>{CHECKOUT_STEPS[checkoutStep - 1]}</h2></div>
           </div>
-          {user ? <>
-            <label className="store-checkout-field"><span>Delivery address</span><textarea value={address} onChange={(e) => setAddress(e.target.value)} placeholder="Street, ward, Pokhara" required/></label>
-            <label className="store-checkout-field"><span>Payment method</span><select value={paymentMethod} onChange={(e) => setPaymentMethod(e.target.value)}><option value="cod">Cash on delivery</option><option value="online">Online (mock payment)</option></select></label>
+          {user && checkoutStep === 2 ? <>
+            <label className="store-checkout-field"><span>Province <b className="store-required-mark" aria-hidden="true">*</b></span><select value={address.province} onChange={(e) => { setAddress({ ...address, province: e.target.value, district: "", city: "", ward: "", landmark: "" }); setCheckoutError(""); }} autoComplete="address-level1" aria-invalid={Boolean(deliveryFieldErrors.province)} aria-describedby={deliveryFieldErrors.province ? "delivery-province-error" : undefined} required><option value="">Select province</option>{NEPAL_PROVINCES.map((province) => <option key={province.id} value={province.value}>{province.label}</option>)}</select>{deliveryFieldErrors.province && <small className="store-checkout-field-error" id="delivery-province-error" role="alert">{deliveryFieldErrors.province}</small>}</label>
+            <label className="store-checkout-field"><span>District <b className="store-required-mark" aria-hidden="true">*</b></span><select value={address.district} onChange={(e) => { setAddress({ ...address, district: e.target.value, city: "", ward: "", landmark: "" }); setCheckoutError(""); }} disabled={!selectedProvince} aria-invalid={Boolean(deliveryFieldErrors.district)} aria-describedby={deliveryFieldErrors.district ? "delivery-district-error" : undefined} required><option value="">Select district</option>{districtOptions.map((district) => <option key={district.id} value={district.nameEn}>{district.nameEn}</option>)}</select>{deliveryFieldErrors.district && <small className="store-checkout-field-error" id="delivery-district-error" role="alert">{deliveryFieldErrors.district}</small>}</label>
+            <label className="store-checkout-field"><span>City / municipality <b className="store-required-mark" aria-hidden="true">*</b></span><select value={address.city} onChange={(e) => { setAddress({ ...address, city: e.target.value, ward: "", landmark: "" }); setCheckoutError(""); }} autoComplete="address-level2" disabled={!selectedDistrict} aria-invalid={Boolean(deliveryFieldErrors.city)} aria-describedby={deliveryFieldErrors.city ? "delivery-city-error" : undefined} required><option value="">Select city or municipality</option>{municipalityOptions.map((municipality) => <option key={municipality.id} value={municipality.nameEn}>{municipality.nameEn} ({getLocalLevelTypeById(municipality.typeId)?.nameEn || "Local level"})</option>)}</select>{deliveryFieldErrors.city && <small className="store-checkout-field-error" id="delivery-city-error" role="alert">{deliveryFieldErrors.city}</small>}</label>
+            <label className="store-checkout-field"><span>Ward number <b className="store-required-mark" aria-hidden="true">*</b></span><select value={address.ward} onChange={(e) => { setAddress({ ...address, ward: e.target.value, landmark: "" }); setCheckoutError(""); }} disabled={!selectedMunicipality} aria-invalid={Boolean(deliveryFieldErrors.ward)} aria-describedby={deliveryFieldErrors.ward ? "delivery-ward-error" : undefined} required><option value="">Select ward</option>{wardOptions.map((ward) => <option key={ward} value={ward}>Ward {ward}</option>)}</select>{deliveryFieldErrors.ward && <small className="store-checkout-field-error" id="delivery-ward-error" role="alert">{deliveryFieldErrors.ward}</small>}</label>
+            <label className="store-checkout-field"><span>Landmark (optional)</span><input value={address.landmark} onChange={(e) => { setAddress({ ...address, landmark: e.target.value }); setCheckoutError(""); }} placeholder="Nearby landmark" maxLength={200}/></label>
+          </> : null}
+          {user && checkoutStep === 3 && <>
+            <label className="store-checkout-field"><span>Payment method</span><select value={paymentMethod} onChange={(e) => { setPaymentMethod(e.target.value); setCheckoutError(""); }}><option value="cod">Cash on delivery</option><option value="online">Online (mock payment)</option></select></label>
             {paymentMethod === "online" && <div className="store-checkout-notice">Online payment is simulated for this demo; no real charge will be made.</div>}
-          </> : <div className="store-checkout-notice">Sign in or create a customer account to complete checkout.</div>}
-          <div className="store-checkout-summary">
-            <div><span>Items subtotal <small>{itemCount} {itemCount === 1 ? "unit" : "units"}</small></span><b>{money(total)}</b></div>
-            <div><span>Delivery</span><span className="store-delivery-note">Calculated by store</span></div>
-            <div className="store-checkout-total"><span>Total</span><b>{money(total)}</b></div>
+          </>}
+          {user && checkoutStep === 4 && <div className="store-checkout-review">
+            <section className="store-checkout-review-items"><div><b>Items in your order</b><button type="button" className="store-checkout-review-edit" onClick={() => navigateCheckoutStep(1)}>Edit cart</button></div>{cart.map((item, index) => <p key={`${item.productId || idOf(item)}-${index}`}><span>{item.name} × {item.quantity}</span><b>{money(productPrice(item) * item.quantity)}</b></p>)}</section>
+            <section><div><b>Delivery address</b><button type="button" className="store-checkout-review-edit" onClick={() => navigateCheckoutStep(2)}>Edit</button></div><p>{formattedAddress}</p></section>
+            <section><div><b>Payment method</b><button type="button" className="store-checkout-review-edit" onClick={() => navigateCheckoutStep(3)}>Edit</button></div><p>{paymentMethod === "cod" ? "Cash on delivery" : "Online (mock payment)"}</p></section>
+          </div>}
+          {user && checkoutStep === 2 && !getDeliveryBlockers().length && <div className="store-checkout-location-confirmation" role="status">
+            <MapPin size={18} aria-hidden="true"/>
+            <div><span>Delivery address</span><p>{formattedAddress}</p></div>
+          </div>}
+          {!user && <div className="store-checkout-notice">Sign in or create a customer account to complete checkout.</div>}
+          {checkoutError && <div className="store-checkout-error" role="alert">{checkoutError}</div>}
+          {user && checkoutStep === 4 && <>
+            <div className="store-checkout-summary">
+              <div><span>Items subtotal <small>{itemCount} {itemCount === 1 ? "unit" : "units"}</small></span><b>{money(total)}</b></div>
+              <div><span>Delivery</span><span className="store-delivery-note">Calculated by store</span></div>
+              <div className="store-checkout-total"><span>Total</span><b>{money(total)}</b></div>
+            </div>
+            <div className="store-checkout-footnote"><Check size={14}/><span>Order details are reviewed with the store before delivery.</span></div>
+          </>}
+          <div className="store-checkout-navigation">
+            {checkoutStep > 1 && <Button type="button" variant="secondary" disabled={busy} onClick={() => navigateCheckoutStep(checkoutStep - 1)}>Back</Button>}
+            {!user
+              ? <Button className="store-checkout-submit" onClick={() => navigate("/login", { state: { from: "/cart" } })}>Sign in to continue <ArrowUpRight size={16}/></Button>
+              : checkoutStep < CHECKOUT_STEPS.length
+                ? <Button className="store-checkout-submit" disabled={busy} onClick={continueCheckout}>{checkoutStep === 2 ? "Confirm location & continue" : "Continue to confirm"} <ArrowRight size={16}/></Button>
+                : <Button className="store-checkout-submit" disabled={busy} onClick={checkout}>{busy ? "Placing order..." : "Place order"} <ArrowUpRight size={16}/></Button>}
           </div>
-          <Button className="store-checkout-submit" disabled={!cart.length || busy || (user && !address.trim())} onClick={checkout}>{busy ? "Placing order..." : user ? "Place order" : "Sign in to checkout"} <ArrowUpRight size={16}/></Button>
-          <div className="store-checkout-footnote"><Check size={14}/><span>Order details are reviewed with the store before delivery.</span></div>
-        </section>
+        </section>}
       </div>
     </div>
     {removeIndex !== null && cart[removeIndex] && <Modal title="Remove item?" onClose={() => setRemoveIndex(null)}>
@@ -1340,6 +1583,7 @@ function CustomerOrderDetail() {
   return <>
     <Toast toast={toast} dismiss={dismiss}/>
     <section className="customer-order-detail-page">
+      {location.state?.orderConfirmation && <div className="store-order-confirmation" role="status"><Check size={19}/><div><b>Order placed successfully</b><span>{order.orderNumber ? `Order ${order.orderNumber} has been received.` : "Your order has been received."}</span>{location.state.paymentError && <small>Online payment needs attention: {location.state.paymentError}</small>}</div></div>}
       <header className="order-detail-hero">
         <div className="order-detail-heading">
           <Link to="/my-orders" className="order-detail-back"><ArrowLeft size={14}/>Order history</Link>
@@ -1413,11 +1657,12 @@ function ReportsPage() {
 }
 
 function SettingsPage() {
-  const [form, setForm] = useState({ companyName: "NK Gupta Stores", address: "Pokhara, Nepal", phone: "+977", currency: "NPR", brands: "NK Gold, Action Flame", businessHours: "Sunday-Friday, 09:00-18:00", advertisedProducts: [], notifications: { lowStock: true, newOrders: true, payments: true } });
+  const [form, setForm] = useState({ companyName: "NK Gupta Stores", address: "Pokhara, Nepal", phone: "+977", currency: "NPR", brands: "NK Gold, Action Flame", businessHours: "Sunday-Friday, 09:00-18:00", advertisedProducts: [], sponsoredAds: [], notifications: { lowStock: true, newOrders: true, payments: true } });
   const [products, setProducts] = useState([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [sponsoredUploadIndex, setSponsoredUploadIndex] = useState(null);
   const { toast, notify, dismiss } = useToast();
   async function load() {
     setLoading(true);
@@ -1435,6 +1680,7 @@ function SettingsPage() {
         ...current,
         ...settings,
         advertisedProducts: selectedAdvertisements.map((product) => String(product?._id || product)),
+        sponsoredAds: Array.isArray(settings.sponsoredAds) ? settings.sponsoredAds : [],
         advertisedProduct: null,
       }));
       setProducts((productResult.data?.data || []).filter((product) => product.isActive !== false));
@@ -1454,6 +1700,34 @@ function SettingsPage() {
       else selected.delete(productId);
       return { ...current, advertisedProducts: [...selected] };
     });
+  }
+  function updateSponsoredAd(index, patch) {
+    setForm((current) => ({
+      ...current,
+      sponsoredAds: current.sponsoredAds.map((ad, adIndex) => adIndex === index ? { ...ad, ...patch } : ad),
+    }));
+  }
+  function addSponsoredAd() {
+    setForm((current) => current.sponsoredAds.length >= 8
+      ? current
+      : { ...current, sponsoredAds: [...current.sponsoredAds, { title: "", description: "", imageUrl: "", linkUrl: "" }] });
+  }
+  async function uploadSponsoredImage(index, file) {
+    if (!file) return;
+    setSponsoredUploadIndex(index);
+    try {
+      const body = new FormData();
+      body.append("image", file);
+      const result = await api.post("/uploads", body);
+      const imageUrl = result.data.data?.url || result.data.url;
+      if (!imageUrl) throw new Error("The uploaded image did not return a URL.");
+      updateSponsoredAd(index, { imageUrl });
+      notify("Sponsored image uploaded");
+    } catch (error) {
+      notify(messageOf(error), "error");
+    } finally {
+      setSponsoredUploadIndex(null);
+    }
   }
   async function save(e) {
     e.preventDefault();
@@ -1479,6 +1753,7 @@ function SettingsPage() {
         } : {}),
         advertisedProducts: form.advertisedProducts,
         advertisedProduct: null,
+        sponsoredAds: form.sponsoredAds.map(({ title, description, imageUrl, linkUrl }) => ({ title, description, imageUrl, linkUrl })),
       };
       await api.put("/settings", payload);
       notify("Settings saved");
@@ -1493,16 +1768,35 @@ function SettingsPage() {
       <form onSubmit={save}>
         <div className="form-grid">{[["companyName", "Company name"], ["phone", "Phone number"], ["address", "Address"], ["brands", "Brands"], ["businessHours", "Business hours"]].map(([key, label]) => <label className="field" key={key}><span>{label}</span><input required value={form[key] || ""} onChange={(e) => setForm({ ...form, [key]: e.target.value })}/></label>)}<label className="field"><span>Base currency</span><input value="NPR" readOnly aria-readonly="true"/></label>{form.currencyRates && <><label className="field"><span>Display rate: 1 NPR to INR</span><input required type="number" min="0.0001" max="1000" step="0.0001" value={form.currencyRates.INR ?? ""} onChange={(e) => setForm({ ...form, currencyRates: { ...form.currencyRates, INR: e.target.value } })}/></label><label className="field"><span>Display rate: 1 NPR to USD</span><input required type="number" min="0.0001" max="1000" step="0.0001" value={form.currencyRates.USD ?? ""} onChange={(e) => setForm({ ...form, currencyRates: { ...form.currencyRates, USD: e.target.value } })}/></label></>}</div>
         <fieldset className="storefront-advertisement-settings">
-          <legend>Storefront advertisements ({form.advertisedProducts.length} selected)</legend>
-          <p className="muted">Choose as many active products as you want. They appear in the scrollable storefront ad panel.</p>
+          <legend>Featured products ({form.advertisedProducts.length} selected)</legend>
+          <p className="muted">Choose active products to feature in the Shop All product carousel.</p>
           <label className="storefront-advertisement-none"><input type="checkbox" checked={form.advertisedProducts.length === 0} onChange={(e) => { if (e.target.checked) setForm({ ...form, advertisedProducts: [] }); }}/>No advertisement</label>
           <div className="storefront-ad-product-list">{products.map((product) => {
             const productId = String(product._id || product.id);
             return <label key={productId}><input type="checkbox" checked={form.advertisedProducts.includes(productId)} onChange={(e) => toggleAdvertisedProduct(productId, e.target.checked)}/><span><b>{product.name}</b><small>{product.sku}</small></span></label>;
           })}</div>
         </fieldset>
+        <fieldset className="store-sponsored-settings">
+          <legend>Sponsored image ads ({form.sponsoredAds.length}/8)</legend>
+          <p className="muted">Upload original campaign artwork to show in the For You Sponsored section. JPG, PNG, WebP or GIF, up to 5 MB each.</p>
+          <div className="store-sponsored-editor-list">{form.sponsoredAds.map((ad, index) => {
+            const preview = ad.imageUrl?.startsWith("/") ? `${apiOrigin}${ad.imageUrl}` : ad.imageUrl;
+            return <article className="store-sponsored-editor" key={ad._id || `sponsored-${index}`}>
+              <div className="store-sponsored-editor-heading"><b>Sponsored ad {index + 1}</b><Button type="button" variant="ghost" disabled={sponsoredUploadIndex !== null} onClick={() => setForm((current) => ({ ...current, sponsoredAds: current.sponsoredAds.filter((_, adIndex) => adIndex !== index) }))}>Remove</Button></div>
+              <label className="field"><span>Headline</span><input required maxLength={140} value={ad.title || ""} onChange={(e) => updateSponsoredAd(index, { title: e.target.value })} placeholder="e.g. Bring home a better kitchen"/></label>
+              <label className="field"><span>Description (optional)</span><textarea maxLength={300} value={ad.description || ""} onChange={(e) => updateSponsoredAd(index, { description: e.target.value })} placeholder="A short message for shoppers"/></label>
+              <label className="field"><span>Destination (optional)</span><input maxLength={1000} value={ad.linkUrl || ""} onChange={(e) => updateSponsoredAd(index, { linkUrl: e.target.value })} placeholder="/products or https://example.com"/></label>
+              <div className="store-sponsored-editor-upload">
+                {preview && <img src={preview} alt={`Preview of sponsored ad ${index + 1}`}/>}
+                <label className="store-sponsored-upload"><span>{sponsoredUploadIndex === index ? "Uploading..." : preview ? "Replace image" : "Upload image"}</span><input type="file" accept="image/jpeg,image/png,image/webp,image/gif" disabled={sponsoredUploadIndex !== null} onChange={(e) => { const file = e.target.files?.[0]; e.target.value = ""; uploadSponsoredImage(index, file); }}/></label>
+              </div>
+              {!ad.imageUrl && <small className="store-sponsored-editor-help">An image is required before saving this ad.</small>}
+            </article>;
+          })}</div>
+          <Button type="button" variant="secondary" disabled={form.sponsoredAds.length >= 8 || sponsoredUploadIndex !== null} onClick={addSponsoredAd}><Plus size={15}/>Add sponsored image</Button>
+        </fieldset>
         <fieldset className="notification-options"><legend>Notification preferences</legend>{[["lowStock", "Reorder threshold alerts"], ["newOrders", "New customer orders"], ["payments", "Payment updates"]].map(([key, label]) => <label key={key}><input type="checkbox" checked={Boolean(form.notifications?.[key])} onChange={(e) => setForm({ ...form, notifications: { ...form.notifications, [key]: e.target.checked } })}/>{label}</label>)}</fieldset>
-        <Button disabled={busy}>{busy ? "Saving..." : "Save settings"}</Button>
+        <Button disabled={busy || sponsoredUploadIndex !== null || form.sponsoredAds.some((ad) => !ad.title.trim() || !ad.imageUrl)}>{busy ? "Saving..." : "Save settings"}</Button>
       </form>
     </section>
   </>;
@@ -1524,18 +1818,20 @@ export default function App() {
       ? <Navigate to="/verify-phone" replace state={{ from: location.pathname, phone: user.phone || "" }} />
       : <Routes>
     <Route path="/login" element={<AuthPage/>}/><Route path="/register" element={<AuthPage register/>}/>
+    <Route path="/auth/google/callback" element={<GoogleOAuthCallback/>}/>
     <Route path="/forgot-password" element={<ForgotPasswordPage/>}/>
     <Route path="/admin/forgot-password" element={<ForgotPasswordPage adminOnly/>}/>
     <Route path="/verify-phone" element={<PhoneVerificationPage/>}/>
     <Route path="/verify-email" element={<EmailVerificationPage/>}/>
     <Route path="/admin/login" element={<AuthPage adminOnly/>}/>
     <Route element={<StoreLayout/>}>
-      <Route index element={<Navigate to="/products" replace/>}/>
+      <Route index element={<Navigate to="/home" replace/>}/>
       <Route path="home" element={<StoreHome/>}/>
       <Route path="about" element={<StoreAbout/>}/>
       <Route path="privacy-policy" element={<PrivacyPolicyPage/>}/>
       <Route path="terms-and-conditions" element={<TermsAndConditionsPage/>}/>
       <Route path="products" element={<StoreCatalog/>}/>
+      <Route path="categories" element={<StoreCategories/>}/>
       <Route path="products/:id" element={<StoreProductDetail/>}/>
       <Route path="collections/:collection" element={<StoreCatalog/>}/>
       <Route path="brands/:brand" element={<StoreCatalog/>}/>

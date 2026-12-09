@@ -271,7 +271,21 @@ exports.currency = asyncHandler(async (_req, res) => {
       return publicProduct(pricedProduct, reviews.get(String(product.id)));
     });
   }
-  res.json({ data: settings.currencyRates, advertisements, advertisement: advertisements[0] || null });
+  const sponsoredAds = (settings.sponsoredAds || []).map((ad) => ({
+    id: String(ad._id),
+    title: ad.title,
+    description: ad.description || '',
+    imageUrl: ad.imageUrl,
+    linkUrl: ad.linkUrl || '',
+  }));
+  res.json({
+    data: settings.currencyRates,
+    advertisements,
+    advertisement: advertisements[0] || null,
+    sponsoredAds,
+    supportPhone: settings.phone || '',
+    businessHours: settings.businessHours || '',
+  });
 });
 
 exports.trackOrder = asyncHandler(async (req, res) => {

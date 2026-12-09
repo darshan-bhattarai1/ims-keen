@@ -1,8 +1,50 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 360" role="img" aria-labelledby="title">
-  <title id="title">Kitchen tools illustration</title>
-  <rect width="480" height="360" rx="28" fill="#e7efe8"/>
-  <circle cx="240" cy="170" r="118" fill="#cddfcf"/>
-  <path d="M167 111c-19 27-21 56-3 72 16 15 37 10 43-7l10-65M201 179l-28 91" fill="#587765"/>
-  <path d="M294 106c-25 0-44 22-44 49 0 25 15 43 35 45v82h20v-82c20-2 35-20 35-45 0-27-20-49-46-49z" fill="#879f8b"/>
-  <text x="240" y="310" text-anchor="middle" fill="#344355" font-family="Arial,sans-serif" font-size="21" font-weight="700">KITCHEN TOOLS</text>
+  <title id="title">Stainless steel kitchen utensils</title>
+  <defs>
+    <linearGradient id="background" x1="0" y1="0" x2="480" y2="360" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#f9fcf8"/>
+      <stop offset="1" stop-color="#e4eee8"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0" cy="0" r="1" gradientTransform="matrix(0 190 -220 0 230 75)" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#fff"/>
+      <stop offset="1" stop-color="#e9f2ec" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="steel" x1="132" x2="343" y1="104" y2="277" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#667c83"/>
+      <stop offset=".18" stop-color="#fff"/>
+      <stop offset=".36" stop-color="#9aafb1"/>
+      <stop offset=".57" stop-color="#f9ffff"/>
+      <stop offset=".78" stop-color="#70888b"/>
+      <stop offset="1" stop-color="#e7f2ef"/>
+    </linearGradient>
+    <linearGradient id="wood" x1="220" x2="243" y1="157" y2="280" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#f0bb73"/>
+      <stop offset=".45" stop-color="#b8753e"/>
+      <stop offset="1" stop-color="#8f512f"/>
+    </linearGradient>
+    <filter id="shadow" x="82" y="54" width="330" height="294" color-interpolation-filters="sRGB" filterUnits="userSpaceOnUse">
+      <feGaussianBlur stdDeviation="10"/>
+    </filter>
+  </defs>
+  <rect width="480" height="360" rx="28" fill="url(#background)"/>
+  <rect width="480" height="360" rx="28" fill="url(#glow)"/>
+  <ellipse cx="239" cy="295" fill="#29433c" filter="url(#shadow)" opacity=".16" rx="121" ry="20"/>
+  <g transform="rotate(-18 160 185)">
+    <path d="M157 61c-34 0-58 26-58 62 0 31 20 53 45 58v113h26V181c26-5 45-27 45-58 0-36-24-62-58-62Z" fill="url(#steel)" stroke="#fff" stroke-width="4"/>
+    <path d="M120 111c13 15 27 22 42 22s30-7 43-22" fill="none" stroke="#fff" stroke-linecap="round" stroke-opacity=".74" stroke-width="7"/>
+    <path d="M151 191v92" stroke="#fff" stroke-linecap="round" stroke-opacity=".58" stroke-width="5"/>
+  </g>
+  <g transform="rotate(1 245 184)">
+    <path d="M241 74c-31 0-49 22-49 48 0 20 12 35 33 42l3 12h27l3-12c21-7 33-22 33-42 0-26-19-48-50-48Z" fill="url(#steel)" stroke="#fff" stroke-width="4"/>
+    <path d="M203 119c21 20 60 20 81 0M223 184l10 103h25l10-103" fill="url(#wood)" stroke="#fff" stroke-width="4"/>
+    <path d="M238 193 246 276" stroke="#fff" stroke-linecap="round" stroke-opacity=".58" stroke-width="5"/>
+  </g>
+  <g transform="rotate(17 332 185)">
+    <path d="M328 70c-27 0-49 23-49 51 0 27 16 46 39 52v115h21V173c23-6 39-25 39-52 0-28-22-51-50-51Z" fill="url(#steel)" stroke="#fff" stroke-width="4"/>
+    <path d="M298 121c18 13 42 13 60 0" fill="none" stroke="#fff" stroke-linecap="round" stroke-opacity=".76" stroke-width="7"/>
+    <path d="M328 190v85" stroke="#fff" stroke-linecap="round" stroke-opacity=".58" stroke-width="5"/>
+  </g>
+  <circle cx="157" cy="67" r="7" fill="#f0bf70"/>
+  <circle cx="244" cy="70" r="7" fill="#f0bf70"/>
+  <circle cx="331" cy="69" r="7" fill="#f0bf70"/>
 </svg>

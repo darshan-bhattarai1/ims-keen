@@ -13,11 +13,8 @@ const User = require('../src/models/User');
 const { escapeCsvCell } = require('../src/controllers/reportsController');
 const { errorHandler } = require('../src/middleware/errors');
 const { protect, requireVerifiedCustomer } = require('../src/middleware/auth');
-const {
-  verifyGoogleIdToken,
-  InvalidGoogleCredentialError,
-  resetGoogleKeyCache,
-} = require('../src/services/googleAuthService');
+const { findOrCreateGoogleCustomer } = require('../src/services/googleAccountService');
+const { configurePassport, googleOAuthConfigured } = require('../src/config/passport');
 const authController = require('../src/controllers/authController');
 const {
   verifyFirebasePhoneIdToken,
@@ -68,82 +65,40 @@ async function login(email, password, role, base = api) {
   return { token: result.token, user: result.data };
 }
 
-async function testGoogleIdTokenVerification() {
-  const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
-  const signingKey = { ...publicKey.export({ format: 'jwk' }), kid: 'google-test-key', use: 'sig', alg: 'RS256' };
-  const originalFetch = global.fetch;
-  let fetchCount = 0;
-  global.fetch = async () => {
-    fetchCount += 1;
-    return {
-      ok: true,
-      headers: { get: () => 'public, max-age=300' },
-      async json() { return { keys: [signingKey] }; },
-    };
-  };
-  const createCredential = (claims, key = privateKey) => {
-    const header = Buffer.from(JSON.stringify({ alg: 'RS256', kid: signingKey.kid })).toString('base64url');
-    const payload = Buffer.from(JSON.stringify(claims)).toString('base64url');
-    const content = `${header}.${payload}`;
-    return `${content}.${sign('RSA-SHA256', Buffer.from(content), key).toString('base64url')}`;
-  };
-  const now = Math.floor(Date.now() / 1000);
-  const claims = {
-    iss: 'https://accounts.google.com',
-    aud: 'nk-stores-client-id',
-    sub: 'google-subject-123',
-    email: 'Customer@Example.com',
-    email_verified: true,
-    name: 'Google Customer',
-    iat: now,
-    exp: now + 3600,
-  };
-
-  resetGoogleKeyCache();
+async function testGooglePassportConfiguration() {
+  const { Passport } = require('passport');
+  const passport = new Passport();
+  const originalClientId = process.env.GOOGLE_CLIENT_ID;
+  const originalClientSecret = process.env.GOOGLE_CLIENT_SECRET;
+  const originalCallbackUrl = process.env.GOOGLE_CALLBACK_URL;
+  delete process.env.GOOGLE_CLIENT_ID;
+  delete process.env.GOOGLE_CLIENT_SECRET;
+  delete process.env.GOOGLE_CALLBACK_URL;
   try {
-    const identity = await verifyGoogleIdToken(createCredential(claims), 'nk-stores-client-id');
-    assert.deepEqual(identity, { sub: claims.sub, email: 'customer@example.com', name: claims.name });
-    await assert.rejects(
-      verifyGoogleIdToken(createCredential({ ...claims, aud: 'another-client-id' }), 'nk-stores-client-id'),
-      InvalidGoogleCredentialError,
-    );
-    const wrongKey = generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey;
-    await assert.rejects(
-      verifyGoogleIdToken(createCredential(claims, wrongKey), 'nk-stores-client-id'),
-      InvalidGoogleCredentialError,
-    );
-    assert.equal(fetchCount, 1, 'Google signing keys should be cached');
+    assert.equal(googleOAuthConfigured(), false);
+    configurePassport(passport);
+    assert.equal(passport._strategy('google'), undefined, 'Passport should not register an incomplete Google configuration');
+    process.env.GOOGLE_CLIENT_ID = 'google-client-id';
+    process.env.GOOGLE_CLIENT_SECRET = 'google-client-secret';
+    process.env.GOOGLE_CALLBACK_URL = 'http://localhost:5055/api/auth/google/callback';
+    assert.equal(googleOAuthConfigured(), true);
+    configurePassport(passport);
+    const strategy = passport._strategy('google');
+    assert.ok(strategy, 'Passport should register the Google OAuth strategy');
+    assert.equal(strategy._pkceMethod, 'S256', 'The authorization flow should use PKCE');
+    assert.equal(strategy._stateStore.constructor.name, 'PKCESessionStore', 'OAuth state should be session-bound');
   } finally {
-    global.fetch = originalFetch;
-    resetGoogleKeyCache();
+    if (originalClientId === undefined) delete process.env.GOOGLE_CLIENT_ID;
+    else process.env.GOOGLE_CLIENT_ID = originalClientId;
+    if (originalClientSecret === undefined) delete process.env.GOOGLE_CLIENT_SECRET;
+    else process.env.GOOGLE_CLIENT_SECRET = originalClientSecret;
+    if (originalCallbackUrl === undefined) delete process.env.GOOGLE_CALLBACK_URL;
+    else process.env.GOOGLE_CALLBACK_URL = originalCallbackUrl;
   }
 }
 
-async function testGooglePreHijackProtection() {
-  const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
-  const signingKey = { ...publicKey.export({ format: 'jwk' }), kid: 'google-prehijack-key', use: 'sig', alg: 'RS256' };
-  const originalFetch = global.fetch;
+async function testGoogleAccountRules() {
   const originalFindOne = User.findOne;
-  const originalClientId = process.env.GOOGLE_CLIENT_ID;
-  const originalJwtSecret = process.env.JWT_SECRET;
-  global.fetch = async () => ({
-    ok: true,
-    headers: { get: () => 'public, max-age=300' },
-    async json() { return { keys: [signingKey] }; },
-  });
-  const now = Math.floor(Date.now() / 1000);
-  const header = Buffer.from(JSON.stringify({ alg: 'RS256', kid: signingKey.kid })).toString('base64url');
-  const payload = Buffer.from(JSON.stringify({
-    iss: 'https://accounts.google.com',
-    aud: 'nk-stores-client-id',
-    sub: 'google-sub-victim',
-    email: 'victim@example.com',
-    email_verified: true,
-    name: 'Victim User',
-    iat: now,
-    exp: now + 3600,
-  })).toString('base64url');
-  const credential = `${header}.${payload}.${sign('RSA-SHA256', Buffer.from(`${header}.${payload}`), privateKey).toString('base64url')}`;
   const preRegisteredUser = {
     id: 'victim-id',
     role: 'customer',
@@ -153,32 +108,35 @@ async function testGooglePreHijackProtection() {
     googleId: undefined,
     password: 'attacker-prehijack-hash',
     tokenVersion: 0,
-    async save() { this.tokenVersion += 1; },
+    async save() {
+      if (this.password !== 'attacker-prehijack-hash') this.tokenVersion += 1;
+    },
   };
-  User.findOne = () => ({ select: async () => preRegisteredUser });
-  process.env.GOOGLE_CLIENT_ID = 'nk-stores-client-id';
-  process.env.JWT_SECRET = testJwtSecret;
-  resetGoogleKeyCache();
+  User.findOne = (filter) => ({
+    select: async () => filter.googleId
+      ? null
+      : filter.email === preRegisteredUser.email ? preRegisteredUser : null,
+  });
   try {
-    let responseBody;
-    await authController.googleLogin(
-      { body: { credential } },
-      { json(data) { responseBody = data; return this; }, status() { return this; } },
-      (error) => { throw error; },
-    );
-    assert.equal(preRegisteredUser.googleId, 'google-sub-victim');
+    const linkedUser = await findOrCreateGoogleCustomer({
+      id: 'google-sub-victim',
+      displayName: 'Victim User',
+      emails: [{ value: 'Victim@example.com', verified: true }],
+    });
+    assert.equal(linkedUser.googleId, 'google-sub-victim');
     assert.equal(preRegisteredUser.emailVerified, true);
     assert.notEqual(preRegisteredUser.password, 'attacker-prehijack-hash', 'Linking Google to an unverified account must rotate the pre-existing password');
     assert.equal(preRegisteredUser.tokenVersion, 1, 'Linking Google to an unverified account must invalidate prior JWT sessions');
-    assert.ok(responseBody?.token);
+    await assert.rejects(
+      findOrCreateGoogleCustomer({
+        id: 'unverified-google-user',
+        displayName: 'Unverified User',
+        emails: [{ value: 'unverified@example.com', verified: false }],
+      }),
+      (error) => error.code === 'GOOGLE_IDENTITY_INVALID',
+    );
   } finally {
-    global.fetch = originalFetch;
     User.findOne = originalFindOne;
-    if (originalClientId === undefined) delete process.env.GOOGLE_CLIENT_ID;
-    else process.env.GOOGLE_CLIENT_ID = originalClientId;
-    if (originalJwtSecret === undefined) delete process.env.JWT_SECRET;
-    else process.env.JWT_SECRET = originalJwtSecret;
-    resetGoogleKeyCache();
   }
 }
 
@@ -686,6 +644,51 @@ async function startTestServer(nodeEnv = 'production', allowMockPayments = '', e
   throw new Error(`Test API did not start: ${output}`);
 }
 
+async function testGoogleOAuthStart() {
+  const server = await startTestServer('test', '', {
+    GOOGLE_CLIENT_ID: 'test-google-client-id',
+    GOOGLE_CLIENT_SECRET: 'test-google-client-secret',
+    GOOGLE_CALLBACK_URL: 'http://localhost:5055/api/auth/google/callback',
+  });
+  try {
+    const invalidConsent = await fetch(`${server.base}/auth/google?consent=0&adult=1`, { redirect: 'manual' });
+    assert.equal(invalidConsent.status, 400, 'Google auth must enforce the customer consent gates server-side');
+    const response = await fetch(
+      `${server.base}/auth/google?consent=1&adult=1&returnTo=%2Fcart`,
+      { redirect: 'manual' },
+    );
+    assert.equal(response.status, 302, 'Google auth must start an OAuth redirect');
+    const authorization = new URL(response.headers.get('location'));
+    assert.equal(authorization.origin, 'https://accounts.google.com');
+    assert.equal(authorization.searchParams.get('client_id'), 'test-google-client-id');
+    assert.equal(authorization.searchParams.get('redirect_uri'), 'http://localhost:5055/api/auth/google/callback');
+    assert.equal(authorization.searchParams.get('prompt'), 'select_account', 'Google sign-in must allow account changes');
+    assert.equal(authorization.searchParams.get('code_challenge_method'), 'S256', 'OAuth must use PKCE');
+    assert.ok(authorization.searchParams.get('state'), 'OAuth must include a CSRF state value');
+    assert.match(response.headers.get('set-cookie') || '', /HttpOnly/i, 'OAuth session cookie must be HttpOnly');
+    const invalidState = await fetch(
+      `${server.base}/auth/google/callback?code=not-a-real-code&state=invalid`,
+      { redirect: 'manual' },
+    );
+    assert.equal(invalidState.status, 302, 'Passport must reject callbacks without the matching session-bound state');
+    assert.equal(invalidState.headers.get('location'), 'http://localhost:5180/login?googleError=1');
+    await expectStatus('/auth/google/exchange', 403, {
+      base: server.base,
+      method: 'POST',
+      headers: { Origin: 'https://evil.example' },
+      body: {},
+    });
+    await expectStatus('/auth/google/exchange', 401, {
+      base: server.base,
+      method: 'POST',
+      headers: { Origin: 'http://localhost:5180' },
+      body: {},
+    });
+  } finally {
+    await stopServer(server.child);
+  }
+}
+
 async function stopServer(child) {
   if (child.exitCode !== null) return;
   child.kill('SIGTERM');
@@ -741,13 +744,14 @@ async function run() {
   testStartupAndConfig();
   testProductionVerificationDefault();
   await testProtectedTokensRequireVersion();
-  await testGoogleIdTokenVerification();
-  await testGooglePreHijackProtection();
+  await testGooglePassportConfiguration();
+  await testGoogleAccountRules();
   await testFirebasePhoneTokenVerification();
   await testFirebaseLoginIdentityBinding();
   await testProductionAdminPasswordRotation();
   testProductionErrorPolicy();
   await testExpressEntryConnectsToDatabase();
+  await testGoogleOAuthStart();
   assert.notEqual(getDemoPassword({}), getDemoPassword({}), 'Seed-generated demo passwords must be random');
   assert.equal(getDemoPassword({ SEED_DEMO_PASSWORD: 'ConfiguredDemo123!' }), 'ConfiguredDemo123!');
   assert.ok(escapeCsvCell('\t=1+1').startsWith('"\'\t'), 'CSV export must neutralize a leading tab');
@@ -903,6 +907,11 @@ async function run() {
   assert.equal(JSON.parse(Buffer.from(customer.token.split('.')[0], 'base64url')).alg, 'HS256');
 
   const catalogue = await expectOk('/products?limit=100', { token: admin.token });
+  const staleVariantProducts = catalogue.data.filter((item) => /^E2E-VARIANT-/.test(item.sku) && item.isActive);
+  for (const item of staleVariantProducts) {
+    await expectOk(`/products/${item._id}`, { token: admin.token, method: 'DELETE' });
+  }
+  catalogue.data = catalogue.data.filter((item) => !/^E2E-VARIANT-/.test(item.sku));
   assert.ok(catalogue.data.length >= 30, 'Demo seed must provide at least 30 products');
   const demoProductCatalog = catalogue.data.filter((item) => !item.sku.startsWith('E2E-'));
   assert.ok(demoProductCatalog.every((item) => item.specs && item.tags?.length && item.imageUrl), 'Seeded products must include specifications, tags, and original placeholder images');
@@ -1061,10 +1070,18 @@ async function run() {
   assert.equal(updatedVariantProduct.variants[0].stock, 3, 'Order cancellation must restore stock to the selected variant');
   const variantMovements = await expectOk(`/inventory/movements?product=${variantProduct._id}`, { token: admin.token });
   assert.ok(variantMovements.data.some((movement) => String(movement.variantId) === String(firstVariant._id)), 'Inventory movements must identify the variant');
+  await expectOk(`/products/${variantProduct._id}`, { token: admin.token, method: 'DELETE' });
+  await expectStatus(`/public/products/${variantProduct._id}`, 404);
   const originalAdvertisedProducts = originalSettings.advertisedProducts?.length
     ? originalSettings.advertisedProducts.map(String)
     : originalSettings.advertisedProduct ? [String(originalSettings.advertisedProduct)] : [];
-  const seededAdvertisements = (await expectOk('/public/currency')).advertisements;
+  const originalSponsoredAds = (originalSettings.sponsoredAds || []).map(({ title, description, imageUrl, linkUrl }) => ({
+    title, description, imageUrl, linkUrl,
+  }));
+  const publicStoreSettings = await expectOk('/public/currency');
+  assert.equal(publicStoreSettings.supportPhone, originalSettings.phone || '', 'Public storefront settings must expose the support contact number');
+  assert.equal(publicStoreSettings.businessHours, originalSettings.businessHours || '', 'Public storefront settings must expose support hours');
+  const seededAdvertisements = publicStoreSettings.advertisements;
   assert.deepEqual(seededAdvertisements.map((item) => item.sku), ['NKG-CK-001', 'NKG-GS-001', 'AF-CK-001', 'AF-GS-001'], 'Seed must feature products from both brands');
   const testAdvertisements = catalogue.data.filter((item) => item.isActive).slice(0, 2);
   assert.equal(testAdvertisements.length, 2, 'Seed must include multiple active products to advertise');
@@ -1080,8 +1097,36 @@ async function run() {
     assert.equal(Object.hasOwn(advertisements[0], 'stock'), false, 'Public advertisements must not expose exact inventory');
     await expectOk('/settings', { token: admin.token, method: 'PUT', body: { advertisedProducts: [] } });
     assert.equal((await expectOk('/public/currency')).advertisements.length, 0, 'Clearing the ad setting must hide the storefront advertisements');
+    await expectStatus('/settings', 401, {
+      method: 'PUT',
+      body: { sponsoredAds: [{ title: 'Public ad', imageUrl: '/uploads/public.jpg' }] },
+    });
+    await expectStatus('/settings', 400, {
+      token: admin.token,
+      method: 'PUT',
+      body: { sponsoredAds: [{ title: 'Unsafe ad', imageUrl: '/uploads/safe.jpg', linkUrl: 'javascript:alert(1)' }] },
+    });
+    const sponsoredAd = {
+      title: 'Demo sponsored cookware',
+      description: 'Original artwork from the demo store.',
+      imageUrl: '/demo-images/cookware.svg',
+      linkUrl: '/products?category=cookware',
+    };
+    await expectOk('/settings', { token: admin.token, method: 'PUT', body: { sponsoredAds: [sponsoredAd] } });
+    const publicSponsoredAds = (await expectOk('/public/currency')).sponsoredAds;
+    assert.equal(publicSponsoredAds.length, 1, 'Public currency settings must expose configured sponsored image ads');
+    assert.equal(publicSponsoredAds[0].title, sponsoredAd.title);
+    assert.equal(publicSponsoredAds[0].imageUrl, sponsoredAd.imageUrl);
+    assert.equal(publicSponsoredAds[0].linkUrl, sponsoredAd.linkUrl);
+    assert.equal(Object.hasOwn(publicSponsoredAds[0], '_id'), false, 'Public sponsored ads must expose only safe display fields');
+    await expectOk('/settings', { token: admin.token, method: 'PUT', body: { sponsoredAds: [] } });
+    assert.equal((await expectOk('/public/currency')).sponsoredAds.length, 0, 'Clearing sponsored ads must hide them from the storefront');
   } finally {
-    await expectOk('/settings', { token: admin.token, method: 'PUT', body: { advertisedProducts: originalAdvertisedProducts } });
+    await expectOk('/settings', {
+      token: admin.token,
+      method: 'PUT',
+      body: { advertisedProducts: originalAdvertisedProducts, sponsoredAds: originalSponsoredAds },
+    });
   }
   await expectOk('/public/categories');
   await expectOk('/public/brands');
@@ -1245,13 +1290,21 @@ async function run() {
     body: {
       items: [{ product: product._id, quantity }, { product: otherBrandProduct._id, quantity: otherQuantity }],
       paymentMethod: 'cod',
-      shippingAddress: 'Lakeside, Pokhara, Nepal',
+      shippingAddress: {
+        province: 'Gandaki',
+        district: 'Kaski',
+        city: 'Pokhara',
+        ward: '6',
+        landmark: 'Lakeside Road',
+        country: 'Nepal',
+      },
       discount: subtotal,
       tax: subtotal,
       notes: 'Contact +977-9812345678 at Lakeside, Pokhara',
     },
   });
   const order = orderResult.data;
+  assert.equal(order.shippingAddress, 'Gandaki, Kaski, Pokhara, Ward 6, Lakeside Road, Nepal');
   assert.equal(order.discount, 0, 'Customer-supplied discounts must be ignored');
   assert.equal(order.tax, 0, 'Tax must be calculated server-side, not supplied by the customer');
   assert.equal(order.total, subtotal, 'Customers must pay the undiscounted product total');
@@ -1268,6 +1321,7 @@ async function run() {
   }
   const deliveredOrder = (await expectOk(`/orders/${order._id}`, { token: customer.token })).data;
   assert.equal(deliveredOrder.status, 'delivered');
+  assert.equal(deliveredOrder.delivery.city, 'Pokhara', 'Delivery records must use the submitted city');
   assert.equal(deliveredOrder.paymentStatus, 'paid', 'COD must be paid on delivery');
   const trackedOrder = await expectOk('/public/track', {
     method: 'POST',

@@ -126,9 +126,12 @@ exports.createOrder = asyncHandler(async (req, res) => {
     }
     const paymentMethod = req.body.paymentMethod === 'online' ? 'online' : 'cod';
     const addressValue = req.body.shippingAddress || req.body.deliveryAddress || customer.address;
+    const ward = addressValue?.ward
+      ? (/^ward\b/i.test(String(addressValue.ward)) ? String(addressValue.ward) : `Ward ${addressValue.ward}`)
+      : '';
     const shippingAddress = typeof addressValue === 'string'
       ? addressValue
-      : [addressValue?.street, addressValue?.city || 'Pokhara', addressValue?.country || 'Nepal'].filter(Boolean).join(', ');
+      : [addressValue?.province, addressValue?.district, addressValue?.city || 'Pokhara', ward, addressValue?.landmark || addressValue?.street, addressValue?.country || 'Nepal'].filter(Boolean).join(', ');
     const deliveryCity = typeof addressValue === 'object' && addressValue?.city ? addressValue.city : 'Pokhara';
     const order = await Order.create({
       customer: customer.id, items, ...totals,

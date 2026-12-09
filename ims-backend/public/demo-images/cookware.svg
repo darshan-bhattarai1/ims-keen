@@ -1,10 +1,53 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 360" role="img" aria-labelledby="title">
-  <title id="title">Cookware illustration</title>
-  <rect width="480" height="360" rx="28" fill="#f3e7dd"/>
-  <circle cx="240" cy="170" r="118" fill="#e2c6af"/>
-  <path d="M142 158h196l-18 100H160z" fill="#344355"/>
-  <path d="M159 150h162v20H159z" fill="#718093"/>
-  <path d="M338 176h64v18h-68M142 176H78v18h68" fill="none" stroke="#344355" stroke-width="14" stroke-linecap="round"/>
-  <path d="M208 137c0-23 14-38 32-38s32 15 32 38" fill="none" stroke="#344355" stroke-width="12"/>
-  <text x="240" y="310" text-anchor="middle" fill="#344355" font-family="Arial,sans-serif" font-size="21" font-weight="700">COOKWARE</text>
+  <title id="title">Polished nonstick cookware</title>
+  <defs>
+    <linearGradient id="background" x1="0" y1="0" x2="480" y2="360" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#fffaf4"/>
+      <stop offset="1" stop-color="#efe7df"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0" cy="0" r="1" gradientTransform="matrix(0 194 -216 0 222 78)" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#fff"/>
+      <stop offset="1" stop-color="#f8e9d8" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="pan" x1="118" x2="274" y1="108" y2="269" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#46566a"/>
+      <stop offset=".45" stop-color="#182b41"/>
+      <stop offset="1" stop-color="#0d1c2d"/>
+    </linearGradient>
+    <linearGradient id="inside" x1="116" x2="281" y1="101" y2="237" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#78818a"/>
+      <stop offset=".16" stop-color="#303d4b"/>
+      <stop offset=".64" stop-color="#111e2d"/>
+      <stop offset="1" stop-color="#344252"/>
+    </linearGradient>
+    <linearGradient id="metal" x1="128" x2="254" y1="105" y2="134" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#fff2cb"/>
+      <stop offset=".24" stop-color="#d59b48"/>
+      <stop offset=".52" stop-color="#fff0bd"/>
+      <stop offset=".8" stop-color="#b97831"/>
+      <stop offset="1" stop-color="#f7d788"/>
+    </linearGradient>
+    <linearGradient id="handle" x1="268" x2="427" y1="164" y2="176" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#303f53"/>
+      <stop offset=".38" stop-color="#17283c"/>
+      <stop offset=".72" stop-color="#42536a"/>
+      <stop offset="1" stop-color="#121f30"/>
+    </linearGradient>
+    <filter id="shadow" x="48" y="46" width="403" height="300" color-interpolation-filters="sRGB" filterUnits="userSpaceOnUse">
+      <feGaussianBlur stdDeviation="11"/>
+    </filter>
+  </defs>
+  <rect width="480" height="360" rx="28" fill="url(#background)"/>
+  <rect width="480" height="360" rx="28" fill="url(#glow)"/>
+  <ellipse cx="244" cy="287" fill="#192b3e" filter="url(#shadow)" opacity=".2" rx="157" ry="25"/>
+  <circle cx="238" cy="161" r="121" fill="#fff" opacity=".28"/>
+  <path d="m272 166 119-24c15-3 28 7 31 21 3 14-7 27-21 30l-118 25-11-52Z" fill="url(#handle)"/>
+  <path d="m294 170 95-19c6-1 12 3 13 9s-3 12-9 13l-94 20-5-23Z" fill="#667486" opacity=".56"/>
+  <ellipse cx="195" cy="178" fill="url(#pan)" rx="111" ry="91"/>
+  <path d="M84 178v22c0 52 50 94 111 94s111-42 111-94v-22H84Z" fill="url(#pan)"/>
+  <ellipse cx="195" cy="178" fill="url(#inside)" rx="103" ry="82"/>
+  <ellipse cx="195" cy="178" fill="none" stroke="url(#metal)" stroke-width="8" rx="107" ry="87"/>
+  <path d="M117 153c18-31 45-47 79-49" fill="none" stroke="#fff" stroke-linecap="round" stroke-opacity=".44" stroke-width="9"/>
+  <path d="M111 221c23 24 53 36 87 36" fill="none" stroke="#a9b5c3" stroke-linecap="round" stroke-opacity=".2" stroke-width="7"/>
+  <circle cx="286" cy="178" r="8" fill="#f3d28b"/>
 </svg>

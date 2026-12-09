@@ -39,7 +39,7 @@ Requirements: Node.js 20 or newer, npm, and a reachable MongoDB instance.
    cp ims-frontend/.env.example ims-frontend/.env
    ```
 
-3. Edit `ims-backend/.env`: set `MONGODB_URI` to your database, a private random `JWT_SECRET`, `PORT=5055`, `CLIENT_ORIGIN=http://localhost:5180`, `GOOGLE_CLIENT_ID` to your Google OAuth web client ID, and `FIREBASE_PROJECT_ID` to your Firebase project ID. In `ims-frontend/.env`, set `VITE_API_URL=http://localhost:5055/api`, `VITE_GOOGLE_CLIENT_ID` to the same client ID, and the Firebase web app values `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN`, `VITE_FIREBASE_PROJECT_ID`, and `VITE_FIREBASE_APP_ID`. Add `http://localhost:5180` as an authorized JavaScript origin in Google Cloud; Google ID-token sign-in does not use a redirect URI or client secret. In Firebase Authentication, enable Email/Password sign-in, configure the email verification template, authorize your frontend domains, and keep the already-configured Phone sign-in and SMS region policy. Use Firebase test phone numbers/codes during local development.
+3. Edit `ims-backend/.env`: set `MONGODB_URI` to your database, a private random `JWT_SECRET`, `PORT=5055`, `CLIENT_ORIGIN=http://localhost:5180`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, and `GOOGLE_CALLBACK_URL=http://localhost:5055/api/auth/google/callback`. Optionally set a separate `OAUTH_SESSION_SECRET` (at least 32 random characters). In Google Cloud, create a **Web application** OAuth client and add the callback URL as an authorized redirect URI. In `ims-frontend/.env`, set `VITE_API_URL=http://localhost:5055/api` and the Firebase web app values `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN`, `VITE_FIREBASE_PROJECT_ID`, and `VITE_FIREBASE_APP_ID`. Google login uses Passport's OAuth 2.0 authorization-code flow with state and PKCE; the client secret stays in the backend environment. In Firebase Authentication, enable Email/Password sign-in, configure the email verification template, authorize your frontend domains, and keep the already-configured Phone sign-in and SMS region policy. Use Firebase test phone numbers/codes during local development.
 
 4. Seed the demo data and credentials:
 
@@ -68,8 +68,8 @@ There are only two roles:
 
 ### Storefront pages
 
-- Home
-- Product catalogue, category listings, search, brands, new items, and campaigns
+- For You home and a separate Shop All catalogue
+- Categories directory, category-filtered listings, search, brands, new items, and campaigns
 - Product details
 - Cart
 - Customer registration and sign-in
@@ -86,7 +86,7 @@ Guests can browse the full public catalogue and see selling prices, campaign pri
 - Notifications
 
 Customer account pages include Profile, Addresses, Wishlist, Recently viewed, Order history, Messages, Returns, Product requests, and Notifications. Order details include an invoice. Invoices and checkout totals are in NPR.
-The demo seed features four products from both brands in the catalog carousel. Admins can choose multiple featured products in **Admin → Settings**; the carousel advances automatically and can be navigated with its arrows. Select **No advertisement** to hide it.
+The demo seed features four products from both brands in the Shop All carousel. Admins can choose multiple featured products in **Admin → Settings**; the carousel advances automatically and can be navigated with its arrows. Select **No advertisement** to hide it. Admins can also upload up to eight sponsored images with a headline, optional description, and optional site-relative or HTTPS destination. These appear in the For You Sponsored section.
 
 ## Currency behavior
 

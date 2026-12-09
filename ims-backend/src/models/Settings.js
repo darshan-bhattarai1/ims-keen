@@ -7,6 +7,13 @@ const currencyRatesSchema = new mongoose.Schema({
   updatedAt: { type: Date, default: Date.now },
 }, { _id: false });
 
+const sponsoredAdSchema = new mongoose.Schema({
+  title: { type: String, required: true, trim: true, maxlength: 140 },
+  description: { type: String, trim: true, maxlength: 300, default: '' },
+  imageUrl: { type: String, required: true, trim: true, maxlength: 1000 },
+  linkUrl: { type: String, trim: true, maxlength: 1000, default: '' },
+});
+
 const settingsSchema = new mongoose.Schema({
   key: { type: String, unique: true, default: 'store' },
   companyName: { type: String, default: 'NK Gupta Stores', trim: true, maxlength: 160 },
@@ -16,6 +23,7 @@ const settingsSchema = new mongoose.Schema({
   currencyRates: { type: currencyRatesSchema, default: () => ({}) },
   advertisedProducts: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Product' }],
   advertisedProduct: { type: mongoose.Schema.Types.ObjectId, ref: 'Product', default: null },
+  sponsoredAds: { type: [sponsoredAdSchema], default: [] },
   brands: { type: String, default: 'NK Gold, Action Flame', trim: true, maxlength: 200 },
   businessHours: { type: String, default: 'Sunday-Friday, 09:00-18:00', trim: true, maxlength: 200 },
   notifications: {

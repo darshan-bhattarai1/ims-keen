@@ -1,10 +1,12 @@
 const express = require('express');
 const rateLimit = require('express-rate-limit');
+const passport = require('passport');
 const auth = require('../controllers/authController');
+const { googleOAuthConfigured } = require('../config/passport');
 const { allowRoles, protect } = require('../middleware/auth');
 const validate = require('../middleware/validate');
 const {
-  authRegister, authLogin, authGoogle, authPasswordResetCheck, authPhoneVerify, authAdminPhoneLogin, authEmailVerify, authFirebaseLogin, profileUpdate,
+  authRegister, authLogin, authPasswordResetCheck, authPhoneVerify, authAdminPhoneLogin, authEmailVerify, authFirebaseLogin, profileUpdate,
 } = require('../validation/schemas');
 
 const router = express.Router();
@@ -18,12 +20,30 @@ const passwordResetCheckLimiter = rateLimit({
   legacyHeaders: false,
   message: { message: 'Too many password recovery attempts. Please wait five minutes before trying again.' },
 });
+const frontendOrigin = (process.env.CLIENT_ORIGIN || 'http://localhost:5180').split(',')[0].trim();
 
 router.post('/register', authLimiter, validate(authRegister), auth.register);
 router.post('/password-reset/check', passwordResetCheckLimiter, validate(authPasswordResetCheck), auth.checkPasswordResetAccount);
 router.post('/login', authLimiter, validate(authLogin), auth.login);
 router.post('/firebase/login', authLimiter, validate(authFirebaseLogin), auth.firebaseLogin);
-router.post('/google', authLimiter, validate(authGoogle), auth.googleLogin);
+router.get('/google', authLimiter, auth.startGoogleLogin);
+router.get('/google/callback', authLimiter, (req, res, next) => {
+  if (!googleOAuthConfigured()) return res.redirect(303, `${frontendOrigin}/login?googleError=1`);
+  return passport.authenticate('google', {
+    session: false,
+  }, (error, user, info) => {
+    if (error) return next(error);
+    if (!user) {
+      const code = /^[A-Za-z][A-Za-z0-9_]{0,47}$/.test(info?.code || '') ? info.code : 'GOOGLE_AUTH_FAILED';
+      console.warn(`Google OAuth callback rejected (${code})`);
+      const errorType = info?.code === 'GOOGLE_ACCOUNT_NOT_ALLOWED' ? 'account' : '1';
+      return res.redirect(302, `${frontendOrigin}/login?googleError=${errorType}`);
+    }
+    req.user = user;
+    return next();
+  })(req, res, next);
+}, auth.finishGoogleLogin);
+router.post('/google/exchange', authLimiter, auth.exchangeGoogleLogin);
 router.post('/admin/phone-login', adminPhoneAuthLimiter, validate(authAdminPhoneLogin), auth.adminPhoneLogin);
 router.post('/phone/verify', authLimiter, protect, allowRoles('customer'), validate(authPhoneVerify), auth.verifyPhone);
 router.post('/email/verify', authLimiter, protect, allowRoles('customer'), validate(authEmailVerify), auth.verifyEmail);
