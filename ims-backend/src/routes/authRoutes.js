@@ -6,13 +6,14 @@ const { googleOAuthConfigured } = require('../config/passport');
 const { allowRoles, protect } = require('../middleware/auth');
 const validate = require('../middleware/validate');
 const {
-  authRegister, authLogin, authPasswordResetCheck, authPhoneVerify, authAdminPhoneLogin, authEmailVerify, authFirebaseLogin, profileUpdate,
+  authRegister, authLogin, authPhoneCheck, authPasswordResetCheck, authPhoneVerify, authAdminPhoneLogin, authEmailVerify, authFirebaseLogin, profileUpdate,
 } = require('../validation/schemas');
 
 const router = express.Router();
 const authLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 30, standardHeaders: true, legacyHeaders: false });
 const adminAuthLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 5, standardHeaders: true, legacyHeaders: false });
 const adminPhoneAuthLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 5, standardHeaders: true, legacyHeaders: false });
+const phoneCheckLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 10, standardHeaders: true, legacyHeaders: false });
 const passwordResetCheckLimiter = rateLimit({
   windowMs: 5 * 60 * 1000,
   limit: 10,
@@ -26,6 +27,7 @@ router.post('/register', authLimiter, validate(authRegister), auth.register);
 router.post('/password-reset/check', passwordResetCheckLimiter, validate(authPasswordResetCheck), auth.checkPasswordResetAccount);
 router.post('/login', authLimiter, validate(authLogin), auth.login);
 router.post('/firebase/login', authLimiter, validate(authFirebaseLogin), auth.firebaseLogin);
+router.post('/admin/phone-check', phoneCheckLimiter, validate(authPhoneCheck), auth.checkAdminPhone);
 router.get('/google', authLimiter, auth.startGoogleLogin);
 router.get('/google/callback', authLimiter, (req, res, next) => {
   if (!googleOAuthConfigured()) return res.redirect(303, `${frontendOrigin}/login?googleError=1`);

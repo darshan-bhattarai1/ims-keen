@@ -8,6 +8,7 @@ import {
   firebasePhoneAuthConfigured,
   firebasePhoneErrorMessage,
   loadFirebasePhoneAuth,
+  normalizePhoneNumber,
   PHONE_RESEND_COOLDOWN_SECONDS,
 } from "./firebasePhoneAuth";
 
@@ -61,9 +62,9 @@ export default function PhoneVerificationPage() {
       setError("Phone verification is currently unavailable. Please try again later or contact support.");
       return;
     }
-    const normalizedPhone = phone.replace(/\s/g, "");
-    if (!/^\+[1-9]\d{7,14}$/.test(normalizedPhone)) {
-      setError("Enter your phone number in international format, such as +977 98XXXXXXXX.");
+    const normalizedPhone = normalizePhoneNumber(phone);
+    if (!normalizedPhone) {
+      setError("Enter a valid phone number, such as 9800000000 or +977 9800000000.");
       return;
     }
 
@@ -126,7 +127,7 @@ export default function PhoneVerificationPage() {
     <header className="auth-header">
       <Link to="/home" className="auth-brand-link">
         <span className="auth-brand-mark" aria-hidden="true">NK</span>
-        <span><strong>NK Gupta Stores</strong><small>Kitchen essentials · Pokhara</small></span>
+        <span><strong>NK Gupta Stores</strong><small>Kitchenware · Pokhara, Nepal</small></span>
       </Link>
       <div className="auth-header-actions"><Link className="auth-home-link" to="/home">Store home</Link></div>
     </header>
@@ -143,9 +144,9 @@ export default function PhoneVerificationPage() {
             ? <form className="auth-form" onSubmit={sendCode}>
               <label className="field auth-field-full">
                 <span>Mobile number</span>
-                <input autoComplete="tel" inputMode="tel" type="tel" value={phone} onChange={(event) => setPhone(event.target.value)} placeholder="+977 98XXXXXXXX" disabled={busy} required />
+                <input autoComplete="tel" inputMode="tel" type="tel" value={phone} onChange={(event) => setPhone(event.target.value)} placeholder="9800000000" disabled={busy} required />
               </label>
-              <p className="auth-google-note">Confirm your number with a one-time verification code.</p>
+              <p className="auth-google-note">Enter a 10-digit Nepal mobile number or an international number. We’ll confirm it with a one-time code.</p>
               {error && <div className="auth-error" role="alert">{error}</div>}
               <Button type="submit" className="auth-submit" disabled={busy || !firebaseConfigured || resendCooldown > 0}>
                 {busy ? "Sending code..." : resendCooldown > 0 ? `Resend in ${resendCooldown}s` : "Send verification code"}

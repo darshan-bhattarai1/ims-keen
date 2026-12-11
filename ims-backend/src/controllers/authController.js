@@ -16,6 +16,10 @@ const {
 
 const DUMMY_PASSWORD_HASH = '$2a$12$dQQQVtoomBPXa6DKWQzIeuekSGDVyve74RE8EjxISkNmyjrDr4QKa';
 const normalizePhone = (phone) => String(phone || '').replace(/\D/g, '');
+const canonicalPhone = (phone) => {
+  const digits = normalizePhone(phone);
+  return digits.length === 10 && digits.startsWith('9') ? `977${digits}` : digits;
+};
 
 function tokenFor(user) {
   if (!process.env.JWT_SECRET) throw new Error('JWT_SECRET is required');
@@ -37,8 +41,12 @@ async function authenticate(req, res, role) {
   const { email, password } = req.body;
   if (!email || !password) return res.status(400).json({ message: 'Email and password are required' });
   const user = await User.findOne({ email: String(email).toLowerCase().trim() }).select('+password');
-  const passwordMatches = user ? await user.comparePassword(password) : await bcrypt.compare(password, DUMMY_PASSWORD_HASH);
-  if (!user || !user.isActive || !passwordMatches || user.role !== role) {
+  if (!user) {
+    await bcrypt.compare(password, DUMMY_PASSWORD_HASH);
+    return res.status(401).json({ message: 'This email address is not registered. Create an account first.' });
+  }
+  const passwordMatches = await user.comparePassword(password);
+  if (!user.isActive || !passwordMatches || user.role !== role) {
     return res.status(401).json({ message: 'Invalid email or password' });
   }
   res.json({ data: user, token: tokenFor(user) });
@@ -46,6 +54,22 @@ async function authenticate(req, res, role) {
 
 exports.login = asyncHandler(async (req, res) => authenticate(req, res, 'customer'));
 exports.adminLogin = asyncHandler(async (req, res) => authenticate(req, res, 'admin'));
+
+exports.checkAdminPhone = asyncHandler(async (req, res) => {
+  const requestedPhone = canonicalPhone(req.body.phone);
+  const users = await User.find({
+    role: { $in: ['admin', 'customer'] },
+    isActive: true,
+    phone: { $nin: ['', null] },
+  }).select('role phone');
+  const adminMatch = users.find((user) => user.role === 'admin' && canonicalPhone(user.phone) === requestedPhone);
+  if (adminMatch) return res.json({ data: { registered: true } });
+  const customerMatch = users.some((user) => user.role === 'customer' && canonicalPhone(user.phone) === requestedPhone);
+  if (customerMatch) {
+    return res.status(403).json({ message: 'This number belongs to a customer account. Use customer sign-in instead.' });
+  }
+  return res.status(404).json({ message: "This phone number isn't registered." });
+});
 
 exports.adminPhoneLogin = asyncHandler(async (req, res) => {
   const projectId = process.env.FIREBASE_PROJECT_ID;
@@ -64,9 +88,9 @@ exports.adminPhoneLogin = asyncHandler(async (req, res) => {
     throw error;
   }
 
-  const phone = normalizePhone(identity.phoneNumber);
+  const phone = canonicalPhone(identity.phoneNumber);
   const admins = await User.find({ role: 'admin', isActive: true, phone: { $nin: ['', null] } });
-  const matches = admins.filter((admin) => normalizePhone(admin.phone) === phone);
+  const matches = admins.filter((admin) => canonicalPhone(admin.phone) === phone);
   if (matches.length !== 1) {
     return res.status(401).json({ message: 'Invalid phone number or verification code' });
   }

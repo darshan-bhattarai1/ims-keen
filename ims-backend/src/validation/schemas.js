@@ -52,6 +52,14 @@ const authRegister = z.object({
 }).strict();
 
 const authLogin = z.object({ email, password: z.string().min(1).max(128) }).strict();
+const authPhoneCheck = z.object({
+  phone: text(30).refine((value) => {
+    const compact = value.replace(/[\s()-]/g, '');
+    return /^9\d{9}$/.test(compact)
+      || /^977\d{10}$/.test(compact)
+      || /^\+[1-9]\d{7,14}$/.test(compact);
+  }, 'Enter a valid phone number'),
+}).strict();
 const authPasswordResetCheck = z.object({
   email,
   role: z.enum(['customer', 'admin']),
@@ -325,6 +333,7 @@ const orderTracking = z.object({
 module.exports = {
   authRegister,
   authLogin,
+  authPhoneCheck,
   authPasswordResetCheck,
   authPhoneVerify,
   authAdminPhoneLogin,

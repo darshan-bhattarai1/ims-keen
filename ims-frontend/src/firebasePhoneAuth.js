@@ -13,6 +13,13 @@ const firebaseConfig = {
 export const firebasePhoneAuthConfigured = Object.values(firebaseConfig)
   .every((value) => typeof value === "string" && value.trim());
 
+export function normalizePhoneNumber(value) {
+  const compact = String(value || "").replace(/[\s()-]/g, "");
+  if (/^9\d{9}$/.test(compact)) return `+977${compact}`;
+  if (/^977\d{10}$/.test(compact)) return `+${compact}`;
+  return /^\+[1-9]\d{7,14}$/.test(compact) ? compact : null;
+}
+
 export async function loadFirebasePhoneAuth() {
   if (!firebasePhoneAuthConfigured) {
     throw new Error("Phone sign-in is currently unavailable. Please try again later.");
@@ -36,7 +43,7 @@ export async function loadFirebasePhoneAuth() {
 
 export function firebasePhoneErrorMessage(error) {
   const messages = {
-    "auth/invalid-phone-number": "Enter a valid phone number in international format, such as +977 98XXXXXXXX.",
+    "auth/invalid-phone-number": "Enter a valid phone number, such as 9800000000 or +977 9800000000.",
     "auth/too-many-requests": "Too many code requests. Wait a while before trying again.",
     "auth/quota-exceeded": "SMS verification is temporarily unavailable. Try again later.",
     "auth/billing-not-enabled": "SMS verification is temporarily unavailable. Try again later.",

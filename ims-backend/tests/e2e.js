@@ -814,6 +814,7 @@ async function run() {
 
   const suffix = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   const email = `e2e-${suffix}@example.com`;
+  const customerPhone = `+977 98${String(Date.now()).slice(-8)}`;
   const customerPassword = 'CustomerE2E123!';
   const registered = await expectOk('/auth/register', {
     method: 'POST',
@@ -821,12 +822,18 @@ async function run() {
       name: 'Sita Gurung',
       email,
       password: customerPassword,
-      phone: '+977 9800000011',
+      phone: customerPhone,
     },
   });
   assert.equal(Object.hasOwn(registered.data, 'password'), false);
   assert.equal(registered.data.phoneVerified, false, 'A submitted phone number must remain unverified until Firebase confirms it');
   assert.equal(registered.data.emailVerified, false, 'Email registration must remain unverified until Firebase confirms it');
+  const customerPhoneCheck = await request('/auth/admin/phone-check', {
+    method: 'POST',
+    body: { phone: customerPhone },
+  });
+  assert.equal(customerPhoneCheck.response.status, 403);
+  assert.match(customerPhoneCheck.data.message, /belongs to a customer account/i);
   const customerResetCheck = await expectOk('/auth/password-reset/check', { method: 'POST', body: { email, role: 'customer' } });
   const missingCustomerCheck = await expectOk('/auth/password-reset/check', {
     method: 'POST',
@@ -918,7 +925,14 @@ async function run() {
     body: { email, password: 'DefinitelyWrong123!' },
   });
   assert.equal(unknownLogin.response.status, 401);
-  assert.equal(unknownLogin.data.message, wrongPasswordLogin.data.message, 'Login failures must use a generic message');
+  assert.match(unknownLogin.data.message, /email address is not registered/i);
+  assert.equal(wrongPasswordLogin.data.message, 'Invalid email or password', 'Wrong-password failures must remain generic');
+  const unknownPhoneCheck = await request('/auth/admin/phone-check', {
+    method: 'POST',
+    body: { phone: `+977 98${String(Date.now()).slice(-8)}` },
+  });
+  assert.equal(unknownPhoneCheck.response.status, 404);
+  assert.match(unknownPhoneCheck.data.message, /phone number isn't registered/i);
   const alteredHeader = Buffer.from(JSON.stringify({ alg: 'HS384', typ: 'JWT' })).toString('base64url');
   const wrongAlgorithmToken = `${alteredHeader}.${customer.token.split('.')[1]}.${customer.token.split('.')[2]}`;
   assert.equal((await request('/auth/me', { token: wrongAlgorithmToken })).response.status, 401, 'JWT verification must reject non-HS256 algorithms');
@@ -1097,6 +1111,7 @@ async function run() {
     title, description, imageUrl, linkUrl,
   }));
   const publicStoreSettings = await expectOk('/public/currency');
+  assert.equal(publicStoreSettings.companyName, originalSettings.companyName || 'NK Gupta Stores', 'Public storefront settings must expose the store name for the navbar');
   assert.equal(publicStoreSettings.supportPhone, originalSettings.phone || '', 'Public storefront settings must expose the support contact number');
   assert.equal(publicStoreSettings.businessHours, originalSettings.businessHours || '', 'Public storefront settings must expose support hours');
   const seededAdvertisements = publicStoreSettings.advertisements;

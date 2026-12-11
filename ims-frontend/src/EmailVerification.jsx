@@ -141,7 +141,7 @@ export default function EmailVerificationPage() {
     <header className="auth-header">
       <Link to="/home" className="auth-brand-link">
         <span className="auth-brand-mark" aria-hidden="true">NK</span>
-        <span><strong>NK Gupta Stores</strong><small>Kitchen essentials · Pokhara</small></span>
+        <span><strong>NK Gupta Stores</strong><small>Kitchenware · Pokhara, Nepal</small></span>
       </Link>
       <div className="auth-header-actions"><Link className="auth-home-link" to="/home">Store home</Link></div>
     </header>

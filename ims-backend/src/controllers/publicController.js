@@ -280,6 +280,7 @@ exports.currency = asyncHandler(async (_req, res) => {
   }));
   res.json({
     data: settings.currencyRates,
+    companyName: settings.companyName || 'NK Gupta Stores',
     advertisements,
     advertisement: advertisements[0] || null,
     sponsoredAds,

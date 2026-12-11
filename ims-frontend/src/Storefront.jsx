@@ -276,27 +276,16 @@ export function StoreLayout() {
   const navigate = useNavigate();
   const location = useLocation();
   const [currency, setCurrency] = useState(user?.currencyPreference || localStorage.getItem("ims-currency") || "NPR");
+  const [storeName, setStoreName] = useState("NK Gupta Stores");
   const [rates, setRates] = useState({ NPR: 1, INR: 0.625, USD: 0.0071 });
   const [advertisements, setAdvertisements] = useState([]);
   const [sponsoredAds, setSponsoredAds] = useState([]);
-  const [supportPhone, setSupportPhone] = useState("");
-  const [businessHours, setBusinessHours] = useState("");
-  const [supportOpen, setSupportOpen] = useState(false);
-  const [supportLauncherTop, setSupportLauncherTop] = useState(null);
-  const [supportView, setSupportView] = useState("chat");
-  const [supportThread, setSupportThread] = useState(null);
-  const [supportMessage, setSupportMessage] = useState("");
-  const [supportLoading, setSupportLoading] = useState(false);
-  const [supportSending, setSupportSending] = useState(false);
-  const [supportError, setSupportError] = useState("");
   const [query, setQuery] = useState("");
   const [count, setCount] = useState(() => cartItems().reduce((sum, item) => sum + Number(item.quantity || 0), 0));
   const [wishlistIds, setWishlistIds] = useState(() => new Set());
   const [wishlistReady, setWishlistReady] = useState(false);
   const [error, setError] = useState("");
   const floatingCartDock = useRef(null);
-  const supportLauncherDrag = useRef(null);
-  const suppressSupportLauncherClick = useRef(false);
   const accountTab = new URLSearchParams(location.search).get("tab") || "";
   const search = new URLSearchParams(location.search).get("search") || "";
   const bottomLinks = {
@@ -308,9 +297,8 @@ export function StoreLayout() {
   };
   const isCartShortcutVisible = count > 0 && ["/home", "/products", "/categories"].includes(location.pathname);
   const accountHref = user?.role === "admin" ? "/admin" : user ? "/account" : "/login";
+  const accountIsActive = bottomLinks.account || (user?.role === "admin" && location.pathname.startsWith("/admin"));
   const messagesHref = user?.role === "admin" ? "/admin/store-tools" : user ? "/account?tab=messages" : "/login";
-  const displaySupportPhone = supportPhone.replace(/\D/g, "").length >= 8 ? supportPhone : SUPPORT_DUMMY_PHONE;
-  const supportPhoneHref = `tel:${displaySupportPhone.replace(/[^\d+]/g, "")}`;
   useEffect(() => setQuery(search), [search]);
   useEffect(() => {
     let active = true;
@@ -334,10 +322,9 @@ export function StoreLayout() {
   useEffect(() => {
     fetchStoreConfiguration().then((data) => {
       setRates(data.data || data);
+      setStoreName(data.companyName || "NK Gupta Stores");
       setAdvertisements(data.advertisements || (data.advertisement ? [data.advertisement] : []));
       setSponsoredAds(Array.isArray(data.sponsoredAds) ? data.sponsoredAds : []);
-      setSupportPhone(data.supportPhone || "");
-      setBusinessHours(data.businessHours || "");
     }).catch((reason) => setError(messageOf(reason)));
     const update = (event) => {
       setCount(cartItems().reduce((sum, item) => sum + Number(item.quantity || 0), 0));
@@ -374,80 +361,6 @@ export function StoreLayout() {
     window.addEventListener("ims:cart", update);
     return () => window.removeEventListener("ims:cart", update);
   }, []);
-  useEffect(() => {
-    if (!supportOpen || user?.role !== "customer") return undefined;
-    let active = true;
-    setSupportLoading(true);
-    setSupportError("");
-    api.get("/account/messages").then(({ data }) => {
-      if (active) setSupportThread(data?.data || null);
-    }).catch((error) => {
-      if (active) setSupportError(messageOf(error));
-    }).finally(() => {
-      if (active) setSupportLoading(false);
-    });
-    return () => { active = false; };
-  }, [supportOpen, user?.id, user?._id, user?.role]);
-  async function sendSupportMessage(event) {
-    event.preventDefault();
-    const body = supportMessage.trim();
-    if (!body || supportSending) return;
-    setSupportSending(true);
-    setSupportError("");
-    try {
-      const { data } = await api.post("/account/messages", { body });
-      setSupportThread(data?.data || null);
-      setSupportMessage("");
-    } catch (error) {
-      setSupportError(messageOf(error));
-    } finally {
-      setSupportSending(false);
-    }
-  }
-  function startSupportLauncherDrag(event) {
-    if (event.button !== 0) return;
-    const rect = event.currentTarget.getBoundingClientRect();
-    supportLauncherDrag.current = {
-      pointerId: event.pointerId,
-      startY: event.clientY,
-      startTop: rect.top,
-      moved: false,
-    };
-    event.currentTarget.setPointerCapture(event.pointerId);
-  }
-  function moveSupportLauncher(event) {
-    const drag = supportLauncherDrag.current;
-    if (!drag || drag.pointerId !== event.pointerId) return;
-    const deltaY = event.clientY - drag.startY;
-    if (!drag.moved && Math.abs(deltaY) < 4) return;
-    drag.moved = true;
-    const maxTop = window.innerHeight - event.currentTarget.offsetHeight - 12;
-    setSupportLauncherTop(Math.min(maxTop, Math.max(12, drag.startTop + deltaY)));
-  }
-  function endSupportLauncherDrag(event) {
-    const drag = supportLauncherDrag.current;
-    if (!drag || drag.pointerId !== event.pointerId) return;
-    supportLauncherDrag.current = null;
-    if (drag.moved) {
-      suppressSupportLauncherClick.current = true;
-      window.setTimeout(() => { suppressSupportLauncherClick.current = false; }, 0);
-    }
-  }
-  function moveSupportLauncherByKey(event) {
-    if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
-    event.preventDefault();
-    const rect = event.currentTarget.getBoundingClientRect();
-    const nextTop = rect.top + (event.key === "ArrowUp" ? -24 : 24);
-    const maxTop = window.innerHeight - rect.height - 12;
-    setSupportLauncherTop(Math.min(maxTop, Math.max(12, nextTop)));
-  }
-  function toggleSupportLauncher() {
-    if (suppressSupportLauncherClick.current) {
-      suppressSupportLauncherClick.current = false;
-      return;
-    }
-    setSupportOpen((open) => !open);
-  }
   function changeCurrency(value) {
     setCurrency(value);
     localStorage.setItem("ims-currency", value);
@@ -493,7 +406,7 @@ export function StoreLayout() {
   };
   return <div className="store-shell">
     <header className="store-header">
-      <Link to="/home" className="store-logo" aria-label="NK Gupta Stores For You"><span className="store-logo-mark">NK</span><span><b>NK Gupta Stores</b><small>Kitchenware · Pokhara, Nepal</small></span></Link>
+      <Link to="/home" className="store-logo" aria-label={`${storeName} For You`}><span className="store-logo-mark">NK</span><span><b>{storeName}</b><small>Kitchenware · Pokhara, Nepal</small></span></Link>
       <div className="store-search-column">
         <form className="store-search" onSubmit={(event) => { event.preventDefault(); navigate(`/products?search=${encodeURIComponent(query.trim())}`); }}>
           <Search size={17}/><input aria-label="Search products" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search products, brands and categories"/><button type="submit">Search</button>
@@ -506,6 +419,9 @@ export function StoreLayout() {
           <ShoppingCart size={21} aria-hidden="true"/>
           {count > 0 && <b aria-hidden="true">{count > 99 ? "99+" : count}</b>}
         </Link>
+        {user && <Link to={accountHref} className={`store-header-account${accountIsActive ? " active" : ""}`} aria-current={accountIsActive ? "page" : undefined}>
+          <UserRound size={17} aria-hidden="true"/><span>Account</span>
+        </Link>}
       </div>
     </header>
     <nav className="store-nav" aria-label="Store navigation">
@@ -514,17 +430,16 @@ export function StoreLayout() {
         <NavLink to="/products">Shop All</NavLink>
         <NavLink to="/categories" end className="store-bottom-duplicate-link">Categories</NavLink>
         <Link to={messagesHref} className={`store-desktop-nav-link${bottomLinks.messages || (user?.role === "admin" && location.pathname === "/admin/store-tools") ? " active" : ""}`}>Messages</Link>
-        <Link to={accountHref} className={`store-desktop-nav-link${bottomLinks.account || (user?.role === "admin" && location.pathname.startsWith("/admin")) ? " active" : ""}`}>Account</Link>
         <NavLink to="/my-orders" className={({ isActive }) => `store-order-history-link${isActive ? " active" : ""}`}><ClipboardList size={15} aria-hidden="true"/><span>Order history</span></NavLink>
       </div>
-      <NavLink to="/about" className={({ isActive }) => `store-nav-about${isActive ? " active" : ""}`}>About</NavLink>
+      <NavLink to="/about" className={({ isActive }) => `store-nav-about${isActive ? " active" : ""}`}>About {storeName}</NavLink>
     </nav>
     <nav className="store-bottom-nav" aria-label="Store shortcuts">
       <Link to="/home" className={bottomLinks.forYou ? "is-active" : ""} aria-current={bottomLinks.forYou ? "page" : undefined}><Sparkles size={21} aria-hidden="true"/><span>For You</span></Link>
       <Link to="/categories" className={location.pathname === "/categories" || bottomLinks.categories ? "is-active" : ""} aria-current={location.pathname === "/categories" || bottomLinks.categories ? "page" : undefined}><LayoutGrid size={21} aria-hidden="true"/><span>Categories</span></Link>
       <Link to={messagesHref} className={bottomLinks.messages ? "is-active" : ""} aria-current={bottomLinks.messages ? "page" : undefined}><MessageCircle size={21} aria-hidden="true"/><span>Messages</span></Link>
       <Link to="/cart" className={`store-bottom-cart${bottomLinks.cart ? " is-active" : ""}`} aria-current={bottomLinks.cart ? "page" : undefined}><ShoppingCart size={21} aria-hidden="true"/><span>Cart</span>{count > 0 && <b aria-label={`${count} items in cart`}>{count > 99 ? "99+" : count}</b>}</Link>
-      <Link to={accountHref} className={bottomLinks.account ? "is-active" : ""} aria-current={bottomLinks.account ? "page" : undefined}><UserRound size={21} aria-hidden="true"/><span>Account</span></Link>
+      {user && <Link to={accountHref} className={bottomLinks.account ? "is-active" : ""} aria-current={bottomLinks.account ? "page" : undefined}><UserRound size={21} aria-hidden="true"/><span>Account</span></Link>}
     </nav>
     {error && <div className="store-error" role="status">{error}</div>}
     <main className="store-main"><Outlet context={storeContext}/></main>
@@ -533,63 +448,6 @@ export function StoreLayout() {
       <span>View cart</span>
       <b>{count > 99 ? "99+" : count}</b>
     </Link>
-    {supportOpen && <section className="store-support-panel" role="dialog" aria-label="Contact support">
-      <header className="store-support-panel-header">
-        <Headset size={21} aria-hidden="true"/>
-        <div><b>SUPPORT</b><span>NK Gupta Stores customer care</span></div>
-          <a className="store-support-call-button" href={supportPhoneHref}><Phone size={14} aria-hidden="true"/>Call</a>
-        <button type="button" className="store-support-close" onClick={() => setSupportOpen(false)} aria-label="Close support"><X size={20}/></button>
-      </header>
-        <a className="store-support-phone" href={supportPhoneHref}><Phone size={15} aria-hidden="true"/><span>Prefer to call? <b>{displaySupportPhone}</b></span></a>
-        <div className="store-support-tabs" role="tablist" aria-label="Support options">
-          <button type="button" role="tab" aria-selected={supportView === "chat"} onClick={() => setSupportView("chat")}>Chat</button>
-          <button type="button" role="tab" aria-selected={supportView === "faq"} onClick={() => setSupportView("faq")}>FAQs</button>
-        </div>
-        {supportView === "faq"
-          ? <div className="store-support-faqs" role="tabpanel">
-            {storeFaqs.map(([question, answer]) => <details key={question}><summary>{question}</summary><p>{answer}</p></details>)}
-          </div>
-          : <div className="store-support-chat" role="tabpanel">
-            {user?.role === "customer" ? <>
-              <div className="store-support-messages" aria-live="polite">
-                {supportLoading && <span className="store-support-muted">Loading your conversation…</span>}
-                {!supportLoading && !supportThread?.messages?.length && <span className="store-support-muted">Ask us about a product, order, delivery, or return.</span>}
-                {supportThread?.messages?.map((message, index) => <article className={`store-support-message ${message.role === "admin" ? "from-store" : "from-customer"}`} key={message._id || `${message.createdAt}-${index}`}>
-                  <b>{message.role === "admin" ? "NK Gupta Stores" : "You"}</b><p>{message.body}</p>
-                  {message.createdAt && <small>{new Date(message.createdAt).toLocaleString()}</small>}
-                </article>)}
-              </div>
-              {supportError && <p className="store-support-error" role="alert">{supportError}</p>}
-              <form className="store-support-compose" onSubmit={sendSupportMessage}>
-                <textarea aria-label="Message support" value={supportMessage} onChange={(event) => setSupportMessage(event.target.value)} placeholder="Write a message..." maxLength={2000} required/>
-                <Button type="submit" disabled={supportSending || !supportMessage.trim()}>{supportSending ? "Sending..." : "Send"}</Button>
-              </form>
-            </> : <div className="store-support-panel-content">
-              <span className="store-support-signin-icon"><MessageCircle size={28} aria-hidden="true"/></span>
-              <h2>Sign in to chat with support</h2>
-              <p>Sign in to your account to start a conversation with our support team.</p>
-              <Button type="button" onClick={() => { setSupportOpen(false); navigate("/login", { state: { from: `${location.pathname}${location.search}` } }); }}>Sign in</Button>
-            </div>}
-          </div>}
-        {businessHours && <small className="store-support-hours">Support hours: {businessHours}</small>}
-    </section>}
-    <button
-      type="button"
-      className={`store-support-launcher${supportOpen ? " is-open" : ""}`}
-      style={supportLauncherTop === null ? undefined : { top: `${supportLauncherTop}px`, bottom: "auto" }}
-      onPointerDown={startSupportLauncherDrag}
-      onPointerMove={moveSupportLauncher}
-      onPointerUp={endSupportLauncherDrag}
-      onPointerCancel={endSupportLauncherDrag}
-      onKeyDown={moveSupportLauncherByKey}
-      onClick={toggleSupportLauncher}
-      aria-label={supportOpen ? "Close support chat" : "Contact support"}
-      aria-expanded={supportOpen}
-      aria-keyshortcuts="ArrowUp ArrowDown"
-      title="Drag vertically to reposition"
-    >
-      {supportOpen ? <X size={22} aria-hidden="true"/> : <Headset size={22} aria-hidden="true"/>}
-    </button>
     <footer className="store-footer">
       <div className="store-footer-main">
         <section className="store-footer-brand">
@@ -640,6 +498,208 @@ export function StoreLayout() {
       </div>
     </footer>
   </div>;
+}
+
+export function StoreSupportWidget() {
+  const { user } = useAuth();
+  const navigate = useNavigate();
+  const location = useLocation();
+  const [storeName, setStoreName] = useState("NK Gupta Stores");
+  const [supportPhone, setSupportPhone] = useState("");
+  const [businessHours, setBusinessHours] = useState("");
+  const [supportOpen, setSupportOpen] = useState(false);
+  const [supportView, setSupportView] = useState("chat");
+  const [supportThread, setSupportThread] = useState(null);
+  const [supportMessage, setSupportMessage] = useState("");
+  const [supportLoading, setSupportLoading] = useState(false);
+  const [supportSending, setSupportSending] = useState(false);
+  const [supportError, setSupportError] = useState("");
+  const [configurationError, setConfigurationError] = useState("");
+  const [supportLauncherTop, setSupportLauncherTop] = useState(null);
+  const supportLauncherDrag = useRef(null);
+  const suppressSupportLauncherClick = useRef(false);
+  const displaySupportPhone = supportPhone.replace(/\D/g, "").length >= 8 ? supportPhone : SUPPORT_DUMMY_PHONE;
+  const supportPhoneHref = `tel:${displaySupportPhone.replace(/[^\d+]/g, "")}`;
+
+  function getMaximumLauncherTop(launcher) {
+    const cart = document.querySelector(".store-floating-cart.is-visible");
+    const cartIsVisible = cart && cart.getClientRects().length > 0;
+    const bottomLimit = cartIsVisible
+      ? cart.getBoundingClientRect().top - launcher.offsetHeight - 10
+      : window.innerHeight - launcher.offsetHeight - 12;
+    return Math.max(12, bottomLimit);
+  }
+
+  useEffect(() => {
+    let frame;
+    const clampLauncherPosition = () => {
+      if (frame) window.cancelAnimationFrame(frame);
+      frame = window.requestAnimationFrame(() => {
+        const launcher = document.querySelector(".store-support-launcher");
+        if (!launcher) return;
+        const maximumTop = getMaximumLauncherTop(launcher);
+        setSupportLauncherTop((current) => current === null ? current : Math.min(current, maximumTop));
+      });
+    };
+    clampLauncherPosition();
+    window.addEventListener("resize", clampLauncherPosition);
+    window.addEventListener("ims:cart", clampLauncherPosition);
+    return () => {
+      if (frame) window.cancelAnimationFrame(frame);
+      window.removeEventListener("resize", clampLauncherPosition);
+      window.removeEventListener("ims:cart", clampLauncherPosition);
+    };
+  }, [location.pathname]);
+
+  useEffect(() => {
+    fetchStoreConfiguration().then((data) => {
+      setStoreName(data.companyName || "NK Gupta Stores");
+      setSupportPhone(data.supportPhone || "");
+      setBusinessHours(data.businessHours || "");
+    }).catch((reason) => setConfigurationError(messageOf(reason)));
+  }, []);
+
+  useEffect(() => {
+    if (!supportOpen || user?.role !== "customer") return undefined;
+    let active = true;
+    setSupportLoading(true);
+    setSupportError("");
+    api.get("/account/messages").then(({ data }) => {
+      if (active) setSupportThread(data?.data || null);
+    }).catch((reason) => {
+      if (active) setSupportError(messageOf(reason));
+    }).finally(() => {
+      if (active) setSupportLoading(false);
+    });
+    return () => { active = false; };
+  }, [supportOpen, user?.id, user?._id, user?.role]);
+
+  async function sendSupportMessage(event) {
+    event.preventDefault();
+    const body = supportMessage.trim();
+    if (!body || supportSending) return;
+    setSupportSending(true);
+    setSupportError("");
+    try {
+      const { data } = await api.post("/account/messages", { body });
+      setSupportThread(data?.data || null);
+      setSupportMessage("");
+    } catch (reason) {
+      setSupportError(messageOf(reason));
+    } finally {
+      setSupportSending(false);
+    }
+  }
+
+  function startSupportLauncherDrag(event) {
+    if (event.button !== 0) return;
+    const rect = event.currentTarget.getBoundingClientRect();
+    supportLauncherDrag.current = {
+      pointerId: event.pointerId,
+      startY: event.clientY,
+      startTop: rect.top,
+      moved: false,
+    };
+    event.currentTarget.setPointerCapture(event.pointerId);
+  }
+
+  function moveSupportLauncher(event) {
+    const drag = supportLauncherDrag.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    const deltaY = event.clientY - drag.startY;
+    if (!drag.moved && Math.abs(deltaY) < 4) return;
+    drag.moved = true;
+    const maximumTop = getMaximumLauncherTop(event.currentTarget);
+    setSupportLauncherTop(Math.max(12, Math.min(maximumTop, drag.startTop + deltaY)));
+  }
+
+  function endSupportLauncherDrag(event) {
+    const drag = supportLauncherDrag.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    supportLauncherDrag.current = null;
+    if (drag.moved) {
+      suppressSupportLauncherClick.current = true;
+      window.setTimeout(() => { suppressSupportLauncherClick.current = false; }, 0);
+    }
+  }
+
+  function moveSupportLauncherByKey(event) {
+    if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+    event.preventDefault();
+    const rect = event.currentTarget.getBoundingClientRect();
+    const maximumTop = getMaximumLauncherTop(event.currentTarget);
+    const nextTop = rect.top + (event.key === "ArrowUp" ? -24 : 24);
+    setSupportLauncherTop(Math.max(12, Math.min(maximumTop, nextTop)));
+  }
+
+  function toggleSupportLauncher() {
+    if (suppressSupportLauncherClick.current) {
+      suppressSupportLauncherClick.current = false;
+      return;
+    }
+    setSupportOpen((open) => !open);
+  }
+
+  return <>
+    {supportOpen && <section className="store-support-panel" role="dialog" aria-label="Contact support">
+      <header className="store-support-panel-header">
+        <Headset size={21} aria-hidden="true"/>
+        <div><b>SUPPORT</b><span>{storeName} customer care</span></div>
+        <a className="store-support-call-button" href={supportPhoneHref}><Phone size={14} aria-hidden="true"/>Call</a>
+        <button type="button" className="store-support-close" onClick={() => setSupportOpen(false)} aria-label="Close support"><X size={20}/></button>
+      </header>
+      <a className="store-support-phone" href={supportPhoneHref}><Phone size={15} aria-hidden="true"/><span>Prefer to call? <b>{displaySupportPhone}</b></span></a>
+      {configurationError && <p className="store-support-error" role="alert">{configurationError}</p>}
+      <div className="store-support-tabs" role="tablist" aria-label="Support options">
+        <button type="button" role="tab" aria-selected={supportView === "chat"} onClick={() => setSupportView("chat")}>Chat</button>
+        <button type="button" role="tab" aria-selected={supportView === "faq"} onClick={() => setSupportView("faq")}>FAQs</button>
+      </div>
+      {supportView === "faq"
+        ? <div className="store-support-faqs" role="tabpanel">
+          {storeFaqs.map(([question, answer]) => <details key={question}><summary>{question}</summary><p>{answer}</p></details>)}
+        </div>
+        : <div className="store-support-chat" role="tabpanel">
+          {user?.role === "customer" ? <>
+            <div className="store-support-messages" aria-live="polite">
+              {supportLoading && <span className="store-support-muted">Loading your conversation…</span>}
+              {!supportLoading && !supportThread?.messages?.length && <span className="store-support-muted">Ask us about a product, order, delivery, or return.</span>}
+              {supportThread?.messages?.map((message, index) => <article className={`store-support-message ${message.role === "admin" ? "from-store" : "from-customer"}`} key={message._id || `${message.createdAt}-${index}`}>
+                <b>{message.role === "admin" ? storeName : "You"}</b><p>{message.body}</p>
+                {message.createdAt && <small>{new Date(message.createdAt).toLocaleString()}</small>}
+              </article>)}
+            </div>
+            {supportError && <p className="store-support-error" role="alert">{supportError}</p>}
+            <form className="store-support-compose" onSubmit={sendSupportMessage}>
+              <textarea aria-label="Message support" value={supportMessage} onChange={(event) => setSupportMessage(event.target.value)} placeholder="Write a message..." maxLength={2000} required/>
+              <Button type="submit" disabled={supportSending || !supportMessage.trim()}>{supportSending ? "Sending..." : "Send"}</Button>
+            </form>
+          </> : <div className="store-support-panel-content">
+            <span className="store-support-signin-icon"><MessageCircle size={28} aria-hidden="true"/></span>
+            <h2>Sign in to chat with support</h2>
+            <p>Sign in to your account to start a conversation with our support team.</p>
+            <Button type="button" onClick={() => { setSupportOpen(false); navigate("/login", { state: { from: `${location.pathname}${location.search}` } }); }}>Sign in</Button>
+          </div>}
+        </div>}
+      {businessHours && <small className="store-support-hours">Support hours: {businessHours}</small>}
+    </section>}
+    <button
+      type="button"
+      className={`store-support-launcher${supportOpen ? " is-open" : ""}`}
+      style={supportLauncherTop === null ? undefined : { top: `${supportLauncherTop}px`, bottom: "auto" }}
+      onPointerDown={startSupportLauncherDrag}
+      onPointerMove={moveSupportLauncher}
+      onPointerUp={endSupportLauncherDrag}
+      onPointerCancel={endSupportLauncherDrag}
+      onKeyDown={moveSupportLauncherByKey}
+      onClick={toggleSupportLauncher}
+      aria-label={supportOpen ? "Close support chat" : "Contact support"}
+      aria-expanded={supportOpen}
+      aria-keyshortcuts="ArrowUp ArrowDown"
+      title="Drag vertically to reposition"
+    >
+      {supportOpen ? <X size={22} aria-hidden="true"/> : <Headset size={22} aria-hidden="true"/>}
+    </button>
+  </>;
 }
 
 function useStoreContext() {

@@ -9,7 +9,7 @@ import { Area, AreaChart, CartesianGrid, Cell, Pie, PieChart, ResponsiveContaine
 import api, { apiOrigin, messageOf } from "./api";
 import { useAuth } from "./auth";
 import { Button, DataTable, EmptyState, Modal, SearchBox, Spinner, StatCard, StatusBadge, Toast, money, useToast } from "./components";
-import { StoreAbout, StoreCatalog, StoreCampaigns, StoreCategories, StoreHome, StoreLayout, StoreProductDetail, cartItems, saveCart } from "./Storefront";
+import { StoreAbout, StoreCatalog, StoreCampaigns, StoreCategories, StoreHome, StoreLayout, StoreProductDetail, StoreSupportWidget, cartItems, saveCart } from "./Storefront";
 import { getDistricts, getLocalLevelTypeById, getLocalLevels, getProvinces } from "@itzsa/nepal-geo-data";
 import CustomerAccount from "./CustomerAccount";
 import AdminStoreTools from "./AdminStoreTools";
@@ -25,6 +25,7 @@ import {
   firebasePhoneAuthConfigured,
   firebasePhoneErrorMessage,
   loadFirebasePhoneAuth,
+  normalizePhoneNumber,
   PHONE_RESEND_COOLDOWN_SECONDS,
 } from "./firebasePhoneAuth";
 
@@ -367,13 +368,14 @@ function AuthPage({ register = false, adminOnly = false }) {
     if (phoneResendCooldown > 0) return;
     setError("");
     setPhoneNotice("");
-    const normalizedPhone = adminPhone.replace(/\s/g, "");
-    if (!/^\+[1-9]\d{7,14}$/.test(normalizedPhone)) {
-      setError("Enter your phone number in international format, such as +977 98XXXXXXXX.");
+    const normalizedPhone = normalizePhoneNumber(adminPhone);
+    if (!normalizedPhone) {
+      setError("Enter a valid phone number, such as 9800000000 or +977 9800000000.");
       return;
     }
     setBusy(true);
     try {
+      await api.post("/auth/admin/phone-check", { phone: normalizedPhone });
       clearPhoneRecaptcha();
       const { auth, RecaptchaVerifier, signInWithPhoneNumber, signOut } = await loadFirebasePhoneAuth();
       phoneAuthRef.current = { auth, signOut };
@@ -390,7 +392,7 @@ function AuthPage({ register = false, adminOnly = false }) {
       setPhoneNotice("Enter the six-digit verification code to continue.");
     } catch (reason) {
       clearPhoneRecaptcha();
-      setError(firebasePhoneErrorMessage(reason));
+      setError(reason?.response ? messageOf(reason) : firebasePhoneErrorMessage(reason));
     } finally {
       setBusy(false);
     }
@@ -423,6 +425,27 @@ function AuthPage({ register = false, adminOnly = false }) {
   async function submit(event) {
     event.preventDefault();
     setError("");
+    if (!form.email?.trim()) {
+      setError("Enter your email address.");
+      return;
+    }
+    const emailInput = event.currentTarget.querySelector('input[type="email"]');
+    if (!emailInput?.validity.valid) {
+      setError("Enter a valid email address, such as you@example.com.");
+      return;
+    }
+    if (!form.password) {
+      setError("Enter your password.");
+      return;
+    }
+    if (form.password.length < 8) {
+      setError("Password must be at least 8 characters.");
+      return;
+    }
+    if (register && (form.name || "").trim().length < 2) {
+      setError("Enter your full name.");
+      return;
+    }
     if (register && (!acceptedLegal || !confirmedAdult)) {
       setError("Please accept the store policies and confirm that you are at least 18 before creating an account.");
       return;
@@ -442,6 +465,9 @@ function AuthPage({ register = false, adminOnly = false }) {
           current = await login({ ...form, role });
         } catch (loginError) {
           if (loginError?.response?.status !== 401) throw loginError;
+          if (/email address is not registered/i.test(loginError.response.data?.message || "")) {
+            throw loginError;
+          }
           try {
             firebaseUser = await signInFirebaseEmailUser(form.email, form.password);
           } catch (firebaseError) {
@@ -499,7 +525,7 @@ function AuthPage({ register = false, adminOnly = false }) {
     <header className="auth-header">
       <Link to="/home" className="auth-brand-link">
         <span className="auth-brand-mark" aria-hidden="true">NK</span>
-        <span><strong>NK Gupta Stores</strong><small>Kitchen essentials · Pokhara</small></span>
+        <span><strong>NK Gupta Stores</strong><small>Kitchenware · Pokhara, Nepal</small></span>
       </Link>
       <div className="auth-header-actions">
         <Link className="auth-home-link" to="/home">Back to store</Link>
@@ -521,8 +547,8 @@ function AuthPage({ register = false, adminOnly = false }) {
           {adminOnly && adminMethod === "phone" ? <>
             {!phoneConfirmation
               ? <form className="auth-form" onSubmit={sendAdminPhoneCode}>
-                <label className="field auth-field-full"><span>Administrator phone number</span><input autoComplete="tel" inputMode="tel" type="tel" value={adminPhone} onChange={(event) => setAdminPhone(event.target.value)} placeholder="+977 98XXXXXXXX" disabled={busy} required /></label>
-                <p className="auth-google-note">Use the phone number associated with your administrator account.</p>
+                <label className="field auth-field-full"><span>Administrator phone number</span><input autoComplete="tel" inputMode="tel" type="tel" value={adminPhone} onChange={(event) => setAdminPhone(event.target.value)} placeholder="9800000000" disabled={busy} required /></label>
+                <p className="auth-google-note">Enter a 10-digit Nepal mobile number or an international number registered to your administrator account.</p>
                 {error && <div className="auth-error" role="alert">{error}</div>}
                 <Button type="submit" className="auth-submit" disabled={busy || !firebasePhoneAuthConfigured || phoneResendCooldown > 0}>
                   {busy ? "Sending code..." : phoneResendCooldown > 0 ? `Resend in ${phoneResendCooldown}s` : "Send sign-in code"}
@@ -546,10 +572,10 @@ function AuthPage({ register = false, adminOnly = false }) {
               </form>}
             {!firebasePhoneAuthConfigured && <p className="auth-google-note phone-verification-config" role="status">Phone sign-in is currently unavailable. Please try another sign-in method or contact support.</p>}
             <div className="firebase-recaptcha-container" ref={phoneRecaptchaRef} />
-          </> : <form id={register ? "signup-form" : undefined} className="auth-form" onSubmit={submit}>
+          </> : <form id={register ? "signup-form" : undefined} className="auth-form" noValidate onSubmit={submit}>
             <div className="auth-fields-grid">
               {register && <label className="field"><span>Full name</span><input required autoComplete="name" value={form.name || ""} onChange={(e) => put("name", e.target.value)} placeholder="Your full name" minLength={2} /></label>}
-              <label className={`field${register ? "" : " auth-field-full"}`}><span>Email address</span><input required type="email" autoComplete="email" value={form.email || ""} onChange={(e) => put("email", e.target.value)} placeholder="you@example.com" /></label>
+              <label className={`field${register ? "" : " auth-field-full"}`}><span>Email address</span><input required type="email" autoComplete="email" value={form.email || ""} onChange={(e) => { put("email", e.target.value); setError(""); }} placeholder="you@example.com" /></label>
               <label className={`field${register ? "" : " auth-field-full"}`}><span>Password</span><input required type="password" autoComplete={register ? "new-password" : "current-password"} minLength={8} value={form.password || ""} onChange={(e) => put("password", e.target.value)} placeholder="At least 8 characters" /></label>
               {register && <label className="field"><span>Confirm password</span><input required type="password" autoComplete="new-password" minLength={8} value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} placeholder="Re-enter your password" /></label>}
             </div>
@@ -643,7 +669,7 @@ function ForgotPasswordPage({ adminOnly = false }) {
     <header className="auth-header">
       <Link to="/home" className="auth-brand-link">
         <span className="auth-brand-mark" aria-hidden="true">NK</span>
-        <span><strong>NK Gupta Stores</strong><small>Kitchen essentials · Pokhara</small></span>
+        <span><strong>NK Gupta Stores</strong><small>Kitchenware · Pokhara, Nepal</small></span>
       </Link>
       <div className="auth-header-actions"><Link to={loginPath}>Sign in</Link><Link className="auth-home-link" to="/home">For You</Link></div>
     </header>
@@ -1819,6 +1845,7 @@ export default function App() {
   const needsPhoneVerification = ready && user?.role === "customer" && user.emailVerified && !user.phoneVerified && !verificationAllowed;
   return <>
   <ScrollManager/>
+  <StoreSupportWidget/>
   {needsEmailVerification
     ? <Navigate to="/verify-email" replace state={{ from: location.pathname }} />
     : needsPhoneVerification
