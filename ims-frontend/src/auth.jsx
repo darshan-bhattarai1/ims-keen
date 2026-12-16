@@ -39,7 +39,7 @@ export function AuthProvider({ children }) {
       const token = data.token || data.accessToken;
       const current = data.user || data.data?.user || data.data;
       if (!token || !current) throw new Error("Login response was incomplete");
-      if (current.role === "customer") localStorage.removeItem("ims-token"); else localStorage.setItem("ims-token", token);
+      localStorage.setItem("ims-token", token);
       localStorage.setItem("ims-user", JSON.stringify(current)); setUser(current);
       return current;
     },
@@ -47,7 +47,7 @@ export function AuthProvider({ children }) {
       const { data } = await api.post("/auth/register", payload);
       const token = data.token || data.accessToken;
       const current = data.user || data.data?.user || data.data;
-      if (token && current) { if (current.role === "customer") localStorage.removeItem("ims-token"); else localStorage.setItem("ims-token", token); localStorage.setItem("ims-user", JSON.stringify(current)); setUser(current); }
+      if (token && current) { localStorage.setItem("ims-token", token); localStorage.setItem("ims-user", JSON.stringify(current)); setUser(current); }
       return current;
     },
     async completeGoogleLogin() {
@@ -58,7 +58,7 @@ export function AuthProvider({ children }) {
       const token = data.token || data.accessToken;
       const current = data.user || data.data?.user || data.data;
       if (!token || !current) throw new Error("Google sign-in response was incomplete");
-      localStorage.removeItem("ims-token");
+      localStorage.setItem("ims-token", token);
       localStorage.setItem("ims-user", JSON.stringify(current));
       setUser(current);
       return { user: current, returnTo: data.returnTo };
@@ -68,7 +68,7 @@ export function AuthProvider({ children }) {
       const token = data.token || data.accessToken;
       const current = data.user || data.data?.user || data.data;
       if (!token || !current) throw new Error("Sign-in response was incomplete");
-      if (current.role === "customer") localStorage.removeItem("ims-token"); else localStorage.setItem("ims-token", token);
+      localStorage.setItem("ims-token", token);
       localStorage.setItem("ims-user", JSON.stringify(current));
       setUser(current);
       return current;
@@ -96,7 +96,7 @@ export function AuthProvider({ children }) {
       const token = data.token || data.accessToken;
       const current = data.user || data.data?.user || data.data;
       if (!current?.emailVerified) throw new Error("Email verification response was incomplete");
-      if (current.role === "customer") localStorage.removeItem("ims-token"); else if (token) localStorage.setItem("ims-token", token);
+      if (token) localStorage.setItem("ims-token", token);
       localStorage.setItem("ims-user", JSON.stringify(current));
       setUser(current);
       return current;
