@@ -9,7 +9,7 @@ export const apiBaseUrl = import.meta.env.PROD && (!configuredApiUrl || isLocalA
   : configuredApiUrl || localApiUrl;
 export const apiOrigin = apiBaseUrl.replace(/\/api\/?$/, "");
 
-const api = axios.create({ baseURL: apiBaseUrl });
+const api = axios.create({ baseURL: apiBaseUrl, withCredentials: true });
 api.interceptors.request.use((config) => {
   const token = localStorage.getItem("ims-token");
   if (token) config.headers.Authorization = `Bearer ${token}`;

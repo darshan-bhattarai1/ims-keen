@@ -9,6 +9,7 @@ const passport = require('passport');
 const mongoose = require('mongoose');
 const path = require('path');
 const { protect } = require('./middleware/auth');
+const logAdminActivity = require('./middleware/logAdminActivity');
 const { notFound, errorHandler } = require('./middleware/errors');
 const sanitizeQuery = require('./middleware/sanitizeQuery');
 const asyncHandler = require('./utils/asyncHandler');
@@ -54,7 +55,7 @@ if (process.env.NODE_ENV !== 'test') {
 }
 const requestLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  limit: Number(process.env.API_RATE_LIMIT) || 300,
+  limit: Number(process.env.API_RATE_LIMIT) || (process.env.NODE_ENV === 'development' ? 1000 : 300),
   standardHeaders: true,
   legacyHeaders: false,
   skip: (req) => req.path.startsWith('/public/') && req.method === 'GET',
@@ -119,6 +120,7 @@ app.use('/demo-images', express.static(path.join(__dirname, '../public/demo-imag
 }));
 app.use('/api/auth', require('./routes/authRoutes'));
 app.use('/api', protect);
+app.use('/api', logAdminActivity);
 app.use('/api/account', require('./routes/accountRoutes'));
 app.use('/api/campaigns', require('./routes/campaignsRoutes'));
 app.use('/api/admin', require('./routes/adminRoutes'));

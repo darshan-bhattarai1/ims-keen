@@ -4,6 +4,9 @@ import { ArrowRight, BadgeCheck, ChevronLeft, ChevronRight, ClipboardList, Cooki
 import api, { apiOrigin, messageOf } from "./api";
 import { useAuth } from "./auth";
 import { Button, EmptyState, Spinner, StatusBadge, Toast, money, useToast } from "./components";
+import MessageComposer from "./MessageComposer";
+import MessageImage from "./MessageImage";
+import MessageProductCard from "./MessageProductCard";
 import kitchenShowcase from "./kitchen-showcase.svg";
 
 const imageOf = (item) => {
@@ -510,9 +513,8 @@ export function StoreSupportWidget() {
   const [supportOpen, setSupportOpen] = useState(false);
   const [supportView, setSupportView] = useState("chat");
   const [supportThread, setSupportThread] = useState(null);
-  const [supportMessage, setSupportMessage] = useState("");
+  const [supportProducts, setSupportProducts] = useState([]);
   const [supportLoading, setSupportLoading] = useState(false);
-  const [supportSending, setSupportSending] = useState(false);
   const [supportError, setSupportError] = useState("");
   const [configurationError, setConfigurationError] = useState("");
   const [supportLauncherTop, setSupportLauncherTop] = useState(null);
@@ -564,31 +566,26 @@ export function StoreSupportWidget() {
     let active = true;
     setSupportLoading(true);
     setSupportError("");
-    api.get("/account/messages").then(({ data }) => {
-      if (active) setSupportThread(data?.data || null);
-    }).catch((reason) => {
-      if (active) setSupportError(messageOf(reason));
-    }).finally(() => {
-      if (active) setSupportLoading(false);
-    });
+    const loadSupportData = async () => {
+      const [threadResult, productsResult] = await Promise.allSettled([
+        api.get("/account/messages"),
+        api.get("/public/products", { params: { limit: 100, sort: "name" } }),
+      ]);
+      if (!active) return;
+      if (threadResult.status === "fulfilled") setSupportThread(threadResult.value.data?.data || null);
+      else setSupportError(messageOf(threadResult.reason));
+      if (productsResult.status === "fulfilled") setSupportProducts(productsResult.value.data?.data || []);
+      else if (threadResult.status === "fulfilled") setSupportError(messageOf(productsResult.reason));
+      setSupportLoading(false);
+    };
+    void loadSupportData();
     return () => { active = false; };
   }, [supportOpen, user?.id, user?._id, user?.role]);
 
-  async function sendSupportMessage(event) {
-    event.preventDefault();
-    const body = supportMessage.trim();
-    if (!body || supportSending) return;
-    setSupportSending(true);
+  async function sendSupportMessage(message) {
     setSupportError("");
-    try {
-      const { data } = await api.post("/account/messages", { body });
-      setSupportThread(data?.data || null);
-      setSupportMessage("");
-    } catch (reason) {
-      setSupportError(messageOf(reason));
-    } finally {
-      setSupportSending(false);
-    }
+    const { data } = await api.post("/account/messages", message);
+    setSupportThread(data?.data || null);
   }
 
   function startSupportLauncherDrag(event) {
@@ -665,14 +662,13 @@ export function StoreSupportWidget() {
               {!supportLoading && !supportThread?.messages?.length && <span className="store-support-muted">Ask us about a product, order, delivery, or return.</span>}
               {supportThread?.messages?.map((message, index) => <article className={`store-support-message ${message.role === "admin" ? "from-store" : "from-customer"}`} key={message._id || `${message.createdAt}-${index}`}>
                 <b>{message.role === "admin" ? storeName : "You"}</b><p>{message.body}</p>
+                {message.product && <MessageProductCard product={message.product}/>}
+                {message.imageUrl && <MessageImage imageUrl={message.imageUrl}/>}
                 {message.createdAt && <small>{new Date(message.createdAt).toLocaleString()}</small>}
               </article>)}
             </div>
             {supportError && <p className="store-support-error" role="alert">{supportError}</p>}
-            <form className="store-support-compose" onSubmit={sendSupportMessage}>
-              <textarea aria-label="Message support" value={supportMessage} onChange={(event) => setSupportMessage(event.target.value)} placeholder="Write a message..." maxLength={2000} required/>
-              <Button type="submit" disabled={supportSending || !supportMessage.trim()}>{supportSending ? "Sending..." : "Send"}</Button>
-            </form>
+            <MessageComposer products={supportProducts} busy={supportLoading} onSend={sendSupportMessage} onError={(message) => setSupportError(message)} placeholder="Write a message..." submitLabel="Send"/>
           </> : <div className="store-support-panel-content">
             <span className="store-support-signin-icon"><MessageCircle size={28} aria-hidden="true"/></span>
             <h2>Sign in to chat with support</h2>
@@ -1171,6 +1167,7 @@ export function StoreProductDetail() {
             </div>
             <div className="store-detail-secondary-actions">
               <Link to="/cart" className="store-text-link"><ShoppingCart size={14} aria-hidden="true"/>Go to cart</Link>
+              {isCustomer && <Link to={`/account?tab=messages&productId=${encodeURIComponent(product.id)}`} className="store-text-link"><MessageCircle size={14} aria-hidden="true"/>Ask about this product</Link>}
             </div>
           </div>
           {product.deliveryNote && <p className="store-detail-note"><b>Delivery</b>{product.deliveryNote}</p>}

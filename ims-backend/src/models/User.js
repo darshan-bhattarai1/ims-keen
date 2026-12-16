@@ -1,5 +1,26 @@
 const mongoose = require('mongoose');
 const bcrypt = require('bcryptjs');
+const { isSuperAdmin } = require('../utils/adminAuthorization');
+
+const adminAccessActivitySchema = new mongoose.Schema({
+  action: { type: String, enum: ['requested', 'approved', 'rejected', 'revoked'], required: true },
+  actorId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
+  actorName: { type: String, trim: true, maxlength: 120, required: true },
+  actorEmail: { type: String, trim: true, maxlength: 254, required: true },
+  at: { type: Date, default: Date.now },
+  note: { type: String, trim: true, maxlength: 1000, default: '' },
+}, { _id: false });
+
+const adminAccessSchema = new mongoose.Schema({
+  status: { type: String, enum: ['none', 'pending', 'approved', 'rejected', 'revoked'], default: 'none' },
+  reason: { type: String, trim: true, maxlength: 1000, default: '' },
+  requestedAt: { type: Date, default: null },
+  reviewedAt: { type: Date, default: null },
+  reviewedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+  reviewNote: { type: String, trim: true, maxlength: 1000, default: '' },
+  lastActivityAt: { type: Date, default: null },
+  history: { type: [adminAccessActivitySchema], default: [] },
+}, { _id: false });
 
 const addressSchema = new mongoose.Schema({
   label: { type: String, trim: true, maxlength: 60, default: 'Home' },
@@ -26,6 +47,7 @@ const userSchema = new mongoose.Schema({
   phoneVerifiedAt: { type: Date, default: null },
   emailVerified: { type: Boolean, default: false },
   emailVerifiedAt: { type: Date, default: null },
+  adminAccess: { type: adminAccessSchema, default: () => ({}), select: false },
   address: { type: String, trim: true, maxlength: 500, default: '' },
   addresses: { type: [addressSchema], default: [] },
   wishlist: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Product' }],
@@ -54,6 +76,8 @@ userSchema.set('toJSON', {
     delete ret.googleId;
     delete ret.firebaseUid;
     delete ret.__v;
+    ret.isSuperAdmin = isSuperAdmin(ret);
+    delete ret.adminAccess;
     return ret;
   },
 });

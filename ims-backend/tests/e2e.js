@@ -7,12 +7,14 @@ const { once } = require('node:events');
 const net = require('node:net');
 const os = require('node:os');
 const { generateKeyPairSync, sign } = require('node:crypto');
+const mongoose = require('mongoose');
 const jwt = require('jsonwebtoken');
 const { getDemoPassword, seedAdmin } = require('../src/seed');
 const User = require('../src/models/User');
 const { escapeCsvCell } = require('../src/controllers/reportsController');
 const { errorHandler } = require('../src/middleware/errors');
-const { protect, requireVerifiedCustomer } = require('../src/middleware/auth');
+const { protect, requireSuperAdmin, requireVerifiedCustomer } = require('../src/middleware/auth');
+const { isSuperAdmin } = require('../src/utils/adminAuthorization');
 const { findOrCreateGoogleCustomer } = require('../src/services/googleAccountService');
 const { configurePassport, googleOAuthConfigured } = require('../src/config/passport');
 const authController = require('../src/controllers/authController');
@@ -481,6 +483,19 @@ function testProductionVerificationDefault() {
       assert.equal(nextCalled, false);
     }
 
+    process.env.NODE_ENV = 'production';
+    const emailVerifiedResponse = {
+      status(code) { this.statusCode = code; return this; },
+      json(body) { this.body = body; return this; },
+    };
+    let emailVerifiedNextCalled = false;
+    requireVerifiedCustomer(
+      { user: { role: 'customer', phoneVerified: false, emailVerified: true } },
+      emailVerifiedResponse,
+      () => { emailVerifiedNextCalled = true; },
+    );
+    assert.equal(emailVerifiedNextCalled, true, 'Production customer actions must not require phone verification');
+
     process.env.NODE_ENV = 'development';
     const developmentResponse = {
       status(code) { this.statusCode = code; return this; },
@@ -498,6 +513,49 @@ function testProductionVerificationDefault() {
     else process.env.NODE_ENV = previousEnvironment;
     if (previousSetting === undefined) delete process.env.REQUIRE_CUSTOMER_VERIFICATION;
     else process.env.REQUIRE_CUSTOMER_VERIFICATION = previousSetting;
+  }
+}
+
+function testSuperAdminAuthorizationAndPrivacy() {
+  const previousSuperAdminEmail = process.env.SUPER_ADMIN_EMAIL;
+  const previousSeedAdminEmail = process.env.SEED_ADMIN_EMAIL;
+  try {
+    process.env.SUPER_ADMIN_EMAIL = 'owner@example.com';
+    assert.equal(isSuperAdmin({ role: 'admin', email: 'owner@example.com' }), true);
+    assert.equal(isSuperAdmin({ role: 'admin', email: 'manager@example.com' }), false);
+    assert.equal(isSuperAdmin({ role: 'customer', email: 'owner@example.com' }), false);
+
+    const accessResponse = {
+      status(code) { this.statusCode = code; return this; },
+      json(body) { this.body = body; return this; },
+    };
+    let nextCalled = false;
+    requireSuperAdmin(
+      { user: { role: 'admin', email: 'manager@example.com' } },
+      accessResponse,
+      () => { nextCalled = true; },
+    );
+    assert.equal(accessResponse.statusCode, 403, 'Regular administrators must not access the super-admin workflow');
+    assert.equal(nextCalled, false);
+
+    const approvedAdmin = new User({
+      name: 'Approved Admin',
+      email: 'manager@example.com',
+      password: 'TestPassword123!',
+      role: 'admin',
+      adminAccess: {
+        status: 'approved',
+        reviewedBy: '507f1f77bcf86cd799439011',
+        reviewNote: 'Private review note',
+      },
+    }).toJSON();
+    assert.equal(approvedAdmin.isSuperAdmin, false);
+    assert.equal(Object.hasOwn(approvedAdmin, 'adminAccess'), false, 'Approved administrators must not see reviewer details');
+  } finally {
+    if (previousSuperAdminEmail === undefined) delete process.env.SUPER_ADMIN_EMAIL;
+    else process.env.SUPER_ADMIN_EMAIL = previousSuperAdminEmail;
+    if (previousSeedAdminEmail === undefined) delete process.env.SEED_ADMIN_EMAIL;
+    else process.env.SEED_ADMIN_EMAIL = previousSeedAdminEmail;
   }
 }
 
@@ -761,6 +819,7 @@ async function testExpressEntryConnectsToDatabase() {
 async function run() {
   testStartupAndConfig();
   testProductionVerificationDefault();
+  testSuperAdminAuthorizationAndPrivacy();
   await testProtectedTokensRequireVersion();
   await testGooglePassportConfiguration();
   await testGoogleAccountRules();
@@ -780,6 +839,8 @@ async function run() {
   await expectStatus('/orders', 401, { method: 'POST', body: { items: [], paymentMethod: 'cod' } });
   await expectStatus('/inventory', 401);
   const admin = await login(process.env.SEED_ADMIN_EMAIL || 'admin@example.com', process.env.SEED_ADMIN_PASSWORD || 'Admin123!', 'admin');
+  if (admin.user.isSuperAdmin) await expectOk('/admin/access', { token: admin.token });
+  else await expectStatus('/admin/access', 403, { token: admin.token });
   const adminResetCheck = await expectOk('/auth/password-reset/check', {
     method: 'POST',
     body: { email: admin.user.email, role: 'admin' },
@@ -828,6 +889,80 @@ async function run() {
   assert.equal(Object.hasOwn(registered.data, 'password'), false);
   assert.equal(registered.data.phoneVerified, false, 'A submitted phone number must remain unverified until Firebase confirms it');
   assert.equal(registered.data.emailVerified, false, 'Email registration must remain unverified until Firebase confirms it');
+  const accessRequest = await expectOk('/account/admin-access-request', {
+    token: registered.token,
+    method: 'POST',
+    body: { reason: 'I need access to manage store inventory and customer orders.' },
+  });
+  assert.equal(accessRequest.data.status, 'pending');
+  const duplicateAccessRequest = await expectOk('/account/admin-access-request', {
+    token: registered.token,
+    method: 'POST',
+    body: { reason: 'I need access to manage store inventory and customer orders.' },
+  });
+  assert.equal(duplicateAccessRequest.data.alreadyPending, true, 'Repeated admin-access submissions must be idempotent');
+  const privateAccount = await expectOk('/auth/me', { token: registered.token });
+  assert.equal(Object.hasOwn(privateAccount.data, 'adminAccess'), false, 'Customers must not read private review details');
+  await expectStatus('/admin/access', 403, { token: registered.token });
+  if (admin.user.isSuperAdmin) {
+    const pendingAccess = await expectOk('/admin/access', { token: admin.token });
+    const requestRecord = pendingAccess.data.requests.find((item) => item.email === email);
+    assert.ok(requestRecord, 'Super administrators must see pending access requests');
+    await expectStatus(`/admin/access/requests/${registered.data._id}`, 409, {
+      token: admin.token,
+      method: 'PATCH',
+      body: { action: 'approve' },
+    });
+    const rejectedAccess = await expectOk(`/admin/access/requests/${registered.data._id}`, {
+      token: admin.token,
+      method: 'PATCH',
+      body: { action: 'reject', reviewNote: 'Test request rejected.' },
+    });
+    assert.equal(rejectedAccess.data.status, 'rejected');
+    const privateReviewedAccount = await expectOk('/auth/me', { token: registered.token });
+    assert.equal(Object.hasOwn(privateReviewedAccount.data, 'adminAccess'), false, 'Reviewed users must not see the reviewer identity or notes');
+    const accessActivity = await expectOk('/admin/access', { token: admin.token });
+    assert.ok(accessActivity.data.activity.some((item) => item.action === 'Administrator access rejected'));
+
+    const applicantEmail = `approved-${suffix}@example.com`;
+    const approvedApplicant = await expectOk('/auth/register', {
+      method: 'POST',
+      body: { name: 'Approved Admin E2E', email: applicantEmail, password: customerPassword },
+    });
+    await expectOk('/account/admin-access-request', {
+      token: approvedApplicant.token,
+      method: 'POST',
+      body: { reason: 'I need access to manage products and fulfill store orders.' },
+    });
+    await mongoose.connect(mongoUri);
+    try {
+      await User.updateOne({ _id: approvedApplicant.data._id }, { $set: { emailVerified: true, emailVerifiedAt: new Date() } });
+    } finally {
+      await mongoose.disconnect();
+    }
+    const approvedResult = await expectOk(`/admin/access/requests/${approvedApplicant.data._id}`, {
+      token: admin.token,
+      method: 'PATCH',
+      body: { action: 'approve' },
+    });
+    assert.equal(approvedResult.data.role, 'admin');
+    await expectStatus('/auth/me', 401, { token: approvedApplicant.token });
+    const approvedAdmin = await login(applicantEmail, customerPassword, 'admin');
+    assert.equal(approvedAdmin.user.isSuperAdmin, false);
+    assert.equal(Object.hasOwn(approvedAdmin.user, 'adminAccess'), false, 'Approved administrators must not see approval details');
+    await expectStatus('/admin/access', 403, { token: approvedAdmin.token });
+    const revokedResult = await expectOk(`/admin/access/admins/${approvedApplicant.data._id}/revoke`, {
+      token: admin.token,
+      method: 'PATCH',
+    });
+    assert.equal(revokedResult.data.role, 'customer');
+    await expectStatus('/auth/me', 401, { token: approvedAdmin.token });
+    const restoredCustomer = await login(applicantEmail, customerPassword, 'customer');
+    assert.equal(restoredCustomer.user.role, 'customer', 'Removing admin access must retain customer access');
+    const finalAccessActivity = await expectOk('/admin/access', { token: admin.token });
+    assert.ok(finalAccessActivity.data.activity.some((item) => item.action === 'Administrator access approved'));
+    assert.ok(finalAccessActivity.data.activity.some((item) => item.action === 'Administrator access revoked'));
+  }
   const customerPhoneCheck = await request('/auth/admin/phone-check', {
     method: 'POST',
     body: { phone: customerPhone },
@@ -883,6 +1018,7 @@ async function run() {
   assert.equal(wrongRoleCustomerLogin.data.message, wrongRoleAdminLogin.data.message, 'Role-specific login failures must remain generic');
   await expectStatus('/account/profile', 401);
   await expectStatus('/admin/messages', 401);
+  await expectStatus('/admin/messages/unread-count', 401);
   const expiredToken = jwt.sign({ sub: customer.user._id }, testJwtSecret, { algorithm: 'HS256', expiresIn: -1 });
   await expectStatus('/auth/me', 401, { token: expiredToken });
   await expectStatus('/auth/login', 400, {
@@ -939,11 +1075,13 @@ async function run() {
   assert.equal(JSON.parse(Buffer.from(customer.token.split('.')[0], 'base64url')).alg, 'HS256');
 
   const catalogue = await expectOk('/products?limit=100', { token: admin.token });
-  const staleVariantProducts = catalogue.data.filter((item) => /^E2E-VARIANT-/.test(item.sku) && item.isActive);
+  const isE2eVariantFixture = (item) =>
+    /^E2E Variant Cookware \d+-/.test(item.name || '') && item.tags?.includes('e2e');
+  const staleVariantProducts = catalogue.data.filter((item) => isE2eVariantFixture(item) && item.isActive);
   for (const item of staleVariantProducts) {
     await expectOk(`/products/${item._id}`, { token: admin.token, method: 'DELETE' });
   }
-  catalogue.data = catalogue.data.filter((item) => !/^E2E-VARIANT-/.test(item.sku));
+  catalogue.data = catalogue.data.filter((item) => !isE2eVariantFixture(item));
   assert.ok(catalogue.data.length >= 30, 'Demo seed must provide at least 30 products');
   const demoProductCatalog = catalogue.data.filter((item) => !item.sku.startsWith('E2E-'));
   assert.ok(demoProductCatalog.every((item) => item.specs && item.tags?.length && item.imageUrl), 'Seeded products must include specifications, tags, and original placeholder images');
@@ -1167,6 +1305,7 @@ async function run() {
   await expectStatus('/public/products/not-an-object-id', 404);
   await expectStatus('/account/profile', 403, { token: admin.token });
   await expectStatus('/admin/messages', 403, { token: customer.token });
+  await expectStatus('/admin/messages/unread-count', 403, { token: customer.token });
 
   const address = (await expectOk('/account/addresses', {
     token: customer.token,
@@ -1191,16 +1330,27 @@ async function run() {
   await expectOk('/account/settings/currency', { token: customer.token, method: 'PUT', body: { currencyPreference: 'INR' } });
   assert.equal((await expectOk('/account/profile', { token: customer.token })).data.currencyPreference, 'INR');
   await expectOk('/account/settings/currency', { token: customer.token, method: 'PUT', body: { currencyPreference: 'NPR' } });
+  const existingThread = (await expectOk('/account/messages', { token: customer.token })).data;
+  await expectOk(`/admin/messages/${existingThread._id}/read`, { token: admin.token, method: 'POST' });
+  const unreadBeforeCustomerMessage = (await expectOk('/admin/messages/unread-count', { token: admin.token })).unreadCount;
   const message = (await expectOk('/account/messages', {
     token: customer.token,
     method: 'POST',
-    body: { body: 'Please confirm product availability.' },
+    body: { body: 'Please confirm product availability.', productId: product._id },
   })).data;
+  assert.equal(String(message.messages.at(-1).product._id), String(product._id), 'Customer messages should retain a shared product');
   const thread = (await expectOk('/admin/messages', { token: admin.token })).data.find((item) => String(item._id) === String(message._id));
   assert.ok(thread, 'Admins should be able to view customer conversations');
-  await expectOk(`/admin/messages/${message._id}/reply`, { token: admin.token, method: 'POST', body: { body: 'We will confirm shortly.' } });
+  assert.equal(thread.customer.email, customer.user.email, 'Admin conversations should include customer contact details');
+  assert.equal(String(thread.messages.at(-1).product._id), String(product._id), 'Admins should be able to view customer-shared products');
+  assert.equal((await expectOk('/admin/messages/unread-count', { token: admin.token })).unreadCount, unreadBeforeCustomerMessage + 1, 'A new customer message should increase the unread conversation count');
+  await expectOk(`/admin/messages/${message._id}/read`, { token: admin.token, method: 'POST' });
+  assert.equal((await expectOk('/admin/messages/unread-count', { token: admin.token })).unreadCount, unreadBeforeCustomerMessage, 'Opening a conversation should clear its unread indicator');
+  await expectOk(`/admin/messages/${message._id}/reply`, { token: admin.token, method: 'POST', body: { body: 'We will confirm shortly.', productId: product._id } });
+  assert.equal((await expectOk('/admin/messages/unread-count', { token: admin.token })).unreadCount, unreadBeforeCustomerMessage, 'An admin reply should keep the conversation read');
   const customerThread = (await expectOk('/account/messages', { token: customer.token })).data;
   assert.equal(customerThread.messages.at(-1).role, 'admin');
+  assert.equal(String(customerThread.messages.at(-1).product._id), String(product._id), 'Customer messages should show admin-shared products');
   for (let messageIndex = 0; messageIndex <= 100; messageIndex += 1) {
     await expectOk('/account/messages', {
       token: customer.token,
@@ -1818,6 +1968,48 @@ async function run() {
       body: { items: [{ product: otherBrandProduct._id, quantity: otherQuantity }], paymentMethod: 'cod' },
       base: verifiedOnlyServer.base,
     });
+    const messagingCustomer = await login(secondEmail, customerPassword, 'customer', verifiedOnlyServer.base);
+    const messagePhotoForm = new FormData();
+    messagePhotoForm.append('image', new Blob([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])], { type: 'image/png' }), 'message.png');
+    let messagePhotoPath;
+    try {
+      const photo = (await expectOk('/uploads/message-image', {
+        token: messagingCustomer.token,
+        method: 'POST',
+        form: messagePhotoForm,
+        base: verifiedOnlyServer.base,
+      })).data;
+      messagePhotoPath = path.resolve(uploadDirectory, path.basename(photo.filename));
+      assert.ok(messagePhotoPath.startsWith(`${uploadDirectory}${path.sep}`), 'Customer message upload cleanup must remain inside upload directory');
+      const sentMessage = (await expectOk('/account/messages', {
+        token: messagingCustomer.token,
+        method: 'POST',
+        body: { body: 'Shared a photo.', imageUrl: photo.url },
+        base: verifiedOnlyServer.base,
+      })).data;
+      assert.equal(sentMessage.messages.at(-1).imageUrl, photo.url, 'Unverified customers should be able to send photos in messages');
+      const blobImageUrl = 'https://test.public.blob.vercel-storage.com/message-photo.png';
+      const blobPhotoMessage = (await expectOk('/account/messages', {
+        token: messagingCustomer.token,
+        method: 'POST',
+        body: { body: 'Shared a stored photo.', imageUrl: blobImageUrl },
+        base: verifiedOnlyServer.base,
+      })).data;
+      assert.equal(blobPhotoMessage.messages.at(-1).imageUrl, blobImageUrl, 'Messages should accept durable Blob photo URLs');
+      const profile = (await expectOk(`/customers/${messagingCustomer.user._id}/profile`, {
+        token: admin.token,
+        base: verifiedOnlyServer.base,
+      })).data;
+      assert.equal(profile.customer.email, secondEmail);
+      assert.ok(profile.messages.some((message) => message.imageUrl === photo.url), 'Admin customer profiles should show uploaded message photos');
+      assert.ok(profile.messages.some((message) => message.imageUrl === blobImageUrl), 'Admin customer profiles should show durable message photos');
+      await expectStatus(`/customers/${messagingCustomer.user._id}/profile`, 403, {
+        token: messagingCustomer.token,
+        base: verifiedOnlyServer.base,
+      });
+    } finally {
+      if (messagePhotoPath && fs.existsSync(messagePhotoPath)) fs.unlinkSync(messagePhotoPath);
+    }
   } finally {
     await stopServer(verifiedOnlyServer.child);
   }

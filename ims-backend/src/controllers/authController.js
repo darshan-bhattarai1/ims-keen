@@ -29,12 +29,38 @@ function tokenFor(user) {
   });
 }
 
+function issueToken(res, user) {
+  const token = tokenFor(user);
+  if (user.role === 'customer') {
+    const production = process.env.NODE_ENV === 'production';
+    res.cookie('ims.customer.session', token, {
+      httpOnly: true,
+      secure: production,
+      sameSite: production ? 'none' : 'lax',
+      path: '/api',
+      maxAge: 7 * 24 * 60 * 60 * 1000,
+    });
+  }
+  return token;
+}
+
+exports.logout = asyncHandler(async (_req, res) => {
+  const production = process.env.NODE_ENV === 'production';
+  res.clearCookie('ims.customer.session', {
+    httpOnly: true,
+    secure: production,
+    sameSite: production ? 'none' : 'lax',
+    path: '/api',
+  });
+  res.status(204).end();
+});
+
 exports.register = asyncHandler(async (req, res) => {
   const { name, email, password, phone } = req.body;
   if (!name || !email || !password) return res.status(400).json({ message: 'Name, email and password are required' });
   if (String(password).length < 8) return res.status(400).json({ message: 'Password must be at least 8 characters' });
   const user = await User.create({ name, email, password, phone, role: 'customer' });
-  res.status(201).json({ data: user, token: tokenFor(user) });
+  res.status(201).json({ data: user, token: issueToken(res, user) });
 });
 
 async function authenticate(req, res, role) {
@@ -49,7 +75,7 @@ async function authenticate(req, res, role) {
   if (!user.isActive || !passwordMatches || user.role !== role) {
     return res.status(401).json({ message: 'Invalid email or password' });
   }
-  res.json({ data: user, token: tokenFor(user) });
+  res.json({ data: user, token: issueToken(res, user) });
 }
 
 exports.login = asyncHandler(async (req, res) => authenticate(req, res, 'customer'));
@@ -94,7 +120,7 @@ exports.adminPhoneLogin = asyncHandler(async (req, res) => {
   if (matches.length !== 1) {
     return res.status(401).json({ message: 'Invalid phone number or verification code' });
   }
-  res.json({ data: matches[0], token: tokenFor(matches[0]) });
+  res.json({ data: matches[0], token: issueToken(res, matches[0]) });
 });
 
 exports.checkPasswordResetAccount = asyncHandler(async (_req, res) => {
@@ -159,7 +185,7 @@ exports.firebaseLogin = asyncHandler(async (req, res) => {
     if (error.code === 11000) return res.status(401).json({ message: 'Invalid email or password' });
     throw error;
   }
-  res.json({ data: user, token: tokenFor(user) });
+  res.json({ data: user, token: issueToken(res, user) });
 });
 
 function frontendOrigin() {
@@ -224,7 +250,7 @@ exports.exchangeGoogleLogin = asyncHandler(async (req, res, next) => {
       return res.status(401).json({ message: 'This account cannot sign in using Google' });
     }
     res.setHeader('Cache-Control', 'no-store');
-    return res.json({ data: user, token: tokenFor(user), returnTo });
+    return res.json({ data: user, token: issueToken(res, user), returnTo });
   });
 });
 
@@ -300,7 +326,7 @@ exports.verifyEmail = asyncHandler(async (req, res) => {
     if (error.code === 11000) return res.status(409).json({ message: 'This Firebase identity is already linked to another account' });
     throw error;
   }
-  res.json({ data: req.user, token: tokenFor(req.user) });
+  res.json({ data: req.user, token: issueToken(res, req.user) });
 });
 
 exports.me = asyncHandler(async (req, res) => res.json({ data: req.user }));

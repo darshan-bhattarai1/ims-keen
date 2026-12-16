@@ -50,6 +50,13 @@ const authRegister = z.object({
   password,
   phone: text(30).min(7).optional(),
 }).strict();
+const adminAccessRequestCreate = z.object({
+  reason: text(1000).min(10),
+}).strict();
+const adminAccessReview = z.object({
+  action: z.enum(['approve', 'reject']),
+  reviewNote: optionalText(1000),
+}).strict();
 
 const authLogin = z.object({ email, password: z.string().min(1).max(128) }).strict();
 const authPhoneCheck = z.object({
@@ -287,7 +294,21 @@ const addressCreate = z.object({
   isDefault: z.boolean().optional(),
 }).strict();
 const addressUpdate = addressCreate.partial().refine((value) => Object.keys(value).length > 0, 'At least one address field is required');
-const messageCreate = z.object({ body: text(2000).min(1) }).strict();
+const messageImage = optionalText(1000).refine((value) => {
+  if (value === undefined || value.startsWith('/uploads/')) return true;
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:'
+      && (url.hostname === 'public.blob.vercel-storage.com' || url.hostname.endsWith('.public.blob.vercel-storage.com'));
+  } catch {
+    return false;
+  }
+}, 'Message photos must use an uploaded store image');
+const messageCreate = z.object({
+  body: text(2000).min(1),
+  productId: objectId.optional(),
+  imageUrl: messageImage,
+}).strict();
 const returnCreate = z.object({
   order: objectId,
   product: objectId,
@@ -332,6 +353,8 @@ const orderTracking = z.object({
 }).strict();
 module.exports = {
   authRegister,
+  adminAccessRequestCreate,
+  adminAccessReview,
   authLogin,
   authPhoneCheck,
   authPasswordResetCheck,

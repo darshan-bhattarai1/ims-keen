@@ -14,11 +14,16 @@ if (['development', 'test'].includes(process.env.NODE_ENV)) {
 }
 const app = require('./app');
 const connectDB = require('./config/db');
+const MessageThread = require('./models/MessageThread');
 
 const port = Number(process.env.PORT) || 5055;
 
 async function start() {
   await connectDB();
+  await MessageThread.updateMany(
+    { adminReadAt: { $exists: false } },
+    [{ $set: { adminReadAt: { $ifNull: ['$updatedAt', { $ifNull: ['$createdAt', new Date()] }] } } }],
+  );
   const server = app.listen(port, () => console.log(`IMS API listening on port ${port}`));
   const shutdown = (signal) => {
     console.log(`${signal} received; closing server`);

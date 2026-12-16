@@ -23,6 +23,7 @@ const passwordResetCheckLimiter = rateLimit({
 });
 const frontendOrigin = (process.env.CLIENT_ORIGIN || 'http://localhost:5180').split(',')[0].trim();
 
+router.post('/logout', auth.logout);
 router.post('/register', authLimiter, validate(authRegister), auth.register);
 router.post('/password-reset/check', passwordResetCheckLimiter, validate(authPasswordResetCheck), auth.checkPasswordResetAccount);
 router.post('/login', authLimiter, validate(authLogin), auth.login);

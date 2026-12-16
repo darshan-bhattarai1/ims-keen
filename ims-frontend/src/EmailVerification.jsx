@@ -35,12 +35,8 @@ export default function EmailVerificationPage() {
     setError("");
     try {
       const firebaseIdToken = await account.getIdToken(true);
-      const current = await verifyEmail(firebaseIdToken);
-      if (!current.phoneVerified) {
-        navigate("/verify-phone", { replace: true, state: { from: destination, phone: current.phone || "" } });
-      } else {
-        navigate(destination, { replace: true });
-      }
+      await verifyEmail(firebaseIdToken);
+      navigate(destination, { replace: true });
     } catch (verificationError) {
       syncedRef.current = false;
       setError(verificationError?.response ? messageOf(verificationError) : firebaseEmailErrorMessage(verificationError));
@@ -68,7 +64,6 @@ export default function EmailVerificationPage() {
 
   if (!ready) return <Spinner />;
   if (!user || user.role !== "customer") return <Navigate to="/login" replace state={{ from: "/verify-email" }} />;
-  if (user.emailVerified && !user.phoneVerified) return <Navigate to="/verify-phone" replace state={{ from: destination, phone: user.phone || "" }} />;
   if (user.emailVerified) return <Navigate to={destination} replace />;
 
   const hasMatchingFirebaseUser = firebaseUser?.email?.toLowerCase() === user.email.toLowerCase();

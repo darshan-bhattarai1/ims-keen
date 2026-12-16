@@ -5,8 +5,19 @@ const ReturnRequest = require('../models/ReturnRequest');
 const ProductRequest = require('../models/ProductRequest');
 const Payment = require('../models/Payment');
 const auth = require('./authController');
+const { pagination } = require('../utils/api');
 
 const MAX_THREAD_MESSAGES = 100;
+const MESSAGE_PRODUCT_FIELDS = 'name sku imageUrl images sellingPrice isActive status';
+const CUSTOMER_MESSAGE_FIELDS = 'name email phone phoneVerified addresses createdAt';
+
+async function validateMessageProduct(productId, res) {
+  if (!productId) return true;
+  const product = await Product.exists({ _id: productId, isActive: true, status: 'active' });
+  if (product) return true;
+  res.status(404).json({ message: 'Product not found or unavailable' });
+  return false;
+}
 
 exports.getProfile = asyncHandler(async (req, res) => res.json({ data: req.user }));
 exports.updateProfile = auth.updateMe;
@@ -116,31 +127,87 @@ async function customerThread(customerId) {
 exports.getMessages = asyncHandler(async (req, res) => {
   const thread = await customerThread(req.user.id);
   thread.messages = thread.messages.slice(-MAX_THREAD_MESSAGES);
+  await thread.populate('messages.product', MESSAGE_PRODUCT_FIELDS);
   res.json({ data: thread });
 });
 
 exports.sendMessage = asyncHandler(async (req, res) => {
+  if (!await validateMessageProduct(req.body.productId, res)) return;
   const thread = await customerThread(req.user.id);
   const updated = await MessageThread.findOneAndUpdate(
     { _id: thread.id },
-    { $push: { messages: { $each: [{ author: req.user.id, role: 'customer', body: req.body.body }], $slice: -MAX_THREAD_MESSAGES } } },
+    { $push: { messages: { $each: [{ author: req.user.id, role: 'customer', body: req.body.body, product: req.body.productId, imageUrl: req.body.imageUrl }], $slice: -MAX_THREAD_MESSAGES } } },
     { new: true, runValidators: true },
   );
+  await updated.populate('messages.product', MESSAGE_PRODUCT_FIELDS);
   res.status(201).json({ data: updated });
 });
 
 exports.adminListMessages = asyncHandler(async (_req, res) => {
   const threads = await MessageThread.find({}, { messages: { $slice: -MAX_THREAD_MESSAGES } })
-    .populate('customer', 'name email').sort({ updatedAt: -1 }).limit(200);
+    .populate('customer', CUSTOMER_MESSAGE_FIELDS)
+    .populate('messages.product', MESSAGE_PRODUCT_FIELDS)
+    .sort({ updatedAt: -1 }).limit(200);
   res.json({ data: threads });
 });
 
+exports.adminUnreadMessageCount = asyncHandler(async (_req, res) => {
+  const threads = await MessageThread.find({}, { adminReadAt: 1, messages: { $slice: -1 } }).lean();
+  const unreadCount = threads.filter((thread) => {
+    const lastMessage = thread.messages?.at(-1);
+    return lastMessage?.role === 'customer'
+      && new Date(lastMessage.createdAt).getTime() > new Date(thread.adminReadAt || 0).getTime();
+  }).length;
+  res.json({ unreadCount });
+});
+
+exports.adminMarkMessageRead = asyncHandler(async (req, res) => {
+  const thread = await MessageThread.findByIdAndUpdate(
+    req.params.id,
+    { $set: { adminReadAt: new Date() } },
+    { new: true },
+  ).populate('customer', CUSTOMER_MESSAGE_FIELDS)
+    .populate('messages.product', MESSAGE_PRODUCT_FIELDS);
+  if (!thread) return res.status(404).json({ message: 'Conversation not found' });
+  res.json({ data: thread });
+});
+
+exports.adminMessageCustomerHistory = asyncHandler(async (req, res) => {
+  const thread = await MessageThread.findById(req.params.id).select('customer');
+  if (!thread) return res.status(404).json({ message: 'Conversation not found' });
+  const { page, limit, skip } = pagination(req.query);
+  const filter = { customer: thread.customer };
+  const [customer, orders, orderCount, returns, returnCount, productRequests, productRequestCount] = await Promise.all([
+    User.findById(thread.customer).select(CUSTOMER_MESSAGE_FIELDS),
+    Order.find(filter).select('orderNumber createdAt status paymentStatus total items')
+      .populate('items.product', 'name sku imageUrl').sort({ createdAt: -1 }).skip(skip).limit(limit),
+    Order.countDocuments(filter),
+    ReturnRequest.find(filter).select('order productName variantLabel quantity reason status createdAt')
+      .populate('order', 'orderNumber').sort({ createdAt: -1 }).skip(skip).limit(limit),
+    ReturnRequest.countDocuments(filter),
+    ProductRequest.find(filter).select('name description quantity targetPrice status createdAt')
+      .sort({ createdAt: -1 }).skip(skip).limit(limit),
+    ProductRequest.countDocuments(filter),
+  ]);
+  if (!customer) return res.status(404).json({ message: 'Customer not found' });
+  const total = Math.max(orderCount, returnCount, productRequestCount);
+  res.json({
+    data: { customer, orders, returns, productRequests },
+    pagination: { page, limit, total, pages: Math.ceil(total / limit) },
+  });
+});
+
 exports.adminReply = asyncHandler(async (req, res) => {
+  if (!await validateMessageProduct(req.body.productId, res)) return;
   const thread = await MessageThread.findOneAndUpdate(
     { _id: req.params.id },
-    { $push: { messages: { $each: [{ author: req.user.id, role: 'admin', body: req.body.body }], $slice: -MAX_THREAD_MESSAGES } } },
+    {
+      $set: { adminReadAt: new Date() },
+      $push: { messages: { $each: [{ author: req.user.id, role: 'admin', body: req.body.body, product: req.body.productId, imageUrl: req.body.imageUrl }], $slice: -MAX_THREAD_MESSAGES } },
+    },
     { new: true, runValidators: true },
-  );
+  ).populate('customer', CUSTOMER_MESSAGE_FIELDS)
+    .populate('messages.product', MESSAGE_PRODUCT_FIELDS);
   if (!thread) return res.status(404).json({ message: 'Conversation not found' });
   await Notification.create({
     user: thread.customer,

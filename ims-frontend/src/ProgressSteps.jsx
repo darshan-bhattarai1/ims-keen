@@ -1,6 +1,6 @@
 import { Check } from "lucide-react";
 
-const STEPS = ["Create account", "Verify email", "Verify phone"];
+const STEPS = ["Create account", "Verify email"];
 
 export default function ProgressSteps({
   currentStep,

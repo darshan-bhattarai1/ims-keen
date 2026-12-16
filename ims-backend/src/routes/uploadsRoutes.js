@@ -33,6 +33,7 @@ const uploadLimiter = rateLimit({
   message: { message: 'Too many image uploads; try again later' },
 });
 
+router.post('/message-image', allowRoles('admin', 'customer'), uploadLimiter, upload.single('image'), uploads.uploadImage);
 router.post('/', allowRoles('admin'), uploadLimiter, upload.single('image'), uploads.uploadImage);
 
 module.exports = router;

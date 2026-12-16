@@ -3,7 +3,6 @@ import { Link, Navigate, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "./auth";
 import { Button, Spinner } from "./components";
 import { messageOf } from "./api";
-import ProgressSteps from "./ProgressSteps";
 import {
   firebasePhoneAuthConfigured,
   firebasePhoneErrorMessage,
@@ -133,11 +132,10 @@ export default function PhoneVerificationPage() {
     </header>
     <main className="auth-main">
       <section className="auth-card phone-verification-card">
-        <ProgressSteps currentStep={3} />
         <div className="auth-card-intro">
           <span className="auth-card-mark" aria-hidden="true">NK</span>
           <h1>Verify your phone number</h1>
-          <p>Confirm a number so we can contact you about your account and orders.</p>
+          <p>Phone verification is optional. Confirm a number if you want SMS contact for your account and orders.</p>
         </div>
         <div className="auth-card-body">
           {!confirmation

@@ -1,11 +1,27 @@
 const jwt = require('jsonwebtoken');
 const User = require('../models/User');
 const asyncHandler = require('../utils/asyncHandler');
+const { isSuperAdmin } = require('../utils/adminAuthorization');
+
+function customerSessionToken(req) {
+  const cookie = req.headers.cookie?.split(';').map((part) => part.trim()).find((part) => part.startsWith('ims.customer.session='));
+  if (!cookie) return null;
+  try { return decodeURIComponent(cookie.slice('ims.customer.session='.length)); } catch { return null; }
+}
 
 const protect = asyncHandler(async (req, res, next) => {
-  const token = req.headers.authorization?.startsWith('Bearer ')
+  const bearerToken = req.headers.authorization?.startsWith('Bearer ')
     ? req.headers.authorization.slice(7)
     : null;
+  const cookieToken = bearerToken ? null : customerSessionToken(req);
+  if (cookieToken && !['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
+    const origin = req.get('origin');
+    const allowedOrigins = (process.env.CLIENT_ORIGIN || 'http://localhost:5180').split(',').map((value) => value.trim());
+    if (origin && !allowedOrigins.includes(origin)) {
+      return res.status(403).json({ message: 'Request origin is not allowed' });
+    }
+  }
+  const token = bearerToken || cookieToken;
   if (!token) return res.status(401).json({ message: 'Authentication required' });
   let payload;
   try {
@@ -35,8 +51,15 @@ function requireVerifiedCustomer(req, res, next) {
   if (!verificationRequired || !req.user || req.user.role !== 'customer') {
     return next();
   }
-  if (!req.user.phoneVerified || !req.user.emailVerified) {
-    return res.status(403).json({ message: 'Verify your phone number and email address before continuing' });
+  if (!req.user.emailVerified) {
+    return res.status(403).json({ message: 'Verify your email address before continuing' });
+  }
+  return next();
+}
+
+function requireSuperAdmin(req, res, next) {
+  if (!isSuperAdmin(req.user)) {
+    return res.status(403).json({ message: 'Super administrator access is required' });
   }
   return next();
 }
@@ -50,4 +73,4 @@ function allowRoles(...roles) {
   };
 }
 
-module.exports = { protect, allowRoles, requireVerifiedCustomer };
+module.exports = { protect, allowRoles, requireSuperAdmin, requireVerifiedCustomer };

@@ -1,18 +1,21 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link, Navigate, Outlet, Route, Routes, useLocation, useNavigate, useNavigationType, useParams } from "react-router-dom";
 import {
-  Activity, AlertTriangle, ArrowLeft, ArrowRight, ArrowUpRight, BarChart3, Boxes, Check, ChevronDown, CircleDollarSign,
+  Activity, AlertTriangle, ArrowLeft, ArrowRight, ArrowUpRight, BarChart3, Boxes, Check, ChevronDown, ChevronLeft, ChevronRight, CircleDollarSign,
   ClipboardList, CreditCard, Download, Flame, GitCompareArrows, LayoutDashboard, LogOut,
-  MapPin, Menu, Package, Plus, Printer, Search, Settings, ShoppingBag, ShoppingCart, Star, Truck, Users, X
+  Eye, EyeOff, MapPin, Menu, Package, Plus, Printer, Search, Settings, ShieldCheck, ShoppingBag, ShoppingCart, Star, Truck, Users, X
 } from "lucide-react";
-import { Area, AreaChart, CartesianGrid, Cell, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import api, { apiOrigin, messageOf } from "./api";
 import { useAuth } from "./auth";
 import { Button, DataTable, EmptyState, Modal, SearchBox, Spinner, StatCard, StatusBadge, Toast, money, useToast } from "./components";
 import { StoreAbout, StoreCatalog, StoreCampaigns, StoreCategories, StoreHome, StoreLayout, StoreProductDetail, StoreSupportWidget, cartItems, saveCart } from "./Storefront";
 import { getDistricts, getLocalLevelTypeById, getLocalLevels, getProvinces } from "@itzsa/nepal-geo-data";
-import CustomerAccount from "./CustomerAccount";
-import AdminStoreTools from "./AdminStoreTools";
+const ChartVisualizations = lazy(() => import("./ChartVisualizations"));
+const AdminAccessPage = lazy(() => import("./AdminAccessPage"));
+const CustomerAccount = lazy(() => import("./CustomerAccount"));
+const AdminStoreTools = lazy(() => import("./AdminStoreTools"));
+import MessageImage from "./MessageImage";
+import MessageProductCard from "./MessageProductCard";
 import PhoneVerificationPage from "./PhoneVerification";
 import EmailVerificationPage from "./EmailVerification";
 import { PrivacyPolicyPage, TermsAndConditionsPage } from "./LegalPages";
@@ -35,7 +38,6 @@ const ADMIN_LINKS = [
   ["System", [["Store operations", "/admin/store-tools", Settings], ["Settings", "/admin/settings", Settings]]]
 ];
 const CUSTOMER_LINKS = [["Shop", [["Products", "/shop", ShoppingBag], ["Cart", "/cart", ShoppingCart], ["Order history", "/my-orders", ClipboardList]]]];
-const BRAND_COLORS = ["var(--store-red)", "var(--store-gold)", "#405579", "#55a478", "#8b70c3"];
 const NEPAL_PROVINCES = getProvinces().map(({ id, nameEn }) => ({
   id,
   value: nameEn.replace(/\s+Pradesh$/i, ""),
@@ -50,6 +52,15 @@ const unwrap = (result) => {
 const idOf = (item) => item?._id || item?.id;
 const val = (item, ...keys) => keys.map((key) => item?.[key]).find((entry) => entry !== undefined && entry !== null);
 const productPrice = (product) => Number(product?.sellingPrice ?? product?.price ?? 0);
+const productPriceLabel = (product) => {
+  const prices = (product?.variants || []).map((variant) => Number(variant.price)).filter(Number.isFinite);
+  if (!prices.length) return money(product?.sellingPrice ?? product?.price);
+  const lowest = Math.min(...prices);
+  const highest = Math.max(...prices);
+  return lowest === highest
+    ? money(lowest)
+    : `NPR ${lowest.toLocaleString("en-NP")}–${highest.toLocaleString("en-NP")}`;
+};
 const SECTION_SCROLL_DURATION_MS = 1000;
 const variantName = (item) => {
   const label = String(item?.variantLabel || val(item?.variant, "label") || "").trim();
@@ -190,15 +201,32 @@ function RatingValue({ value }) {
 
 function StockAlertItem({ product }) {
   const sku = product.variantSku || product.sku;
-  const stock = product.stock ?? 0;
-  const reorderPoint = product.lowStockLevel ?? product.minStock ?? 0;
-  return <article className="stock-alert-item">
+  const parsedStock = Number(product.stock ?? 0);
+  const stock = Number.isFinite(parsedStock) ? parsedStock : 0;
+  const availableStock = Math.max(stock, 0);
+  const parsedReorderPoint = Number(product.lowStockLevel ?? product.minStock ?? 0);
+  const reorderPoint = Number.isFinite(parsedReorderPoint) ? Math.max(parsedReorderPoint, 0) : 0;
+  const level = stock <= 0 ? "empty" : "low";
+  const stockRatio = reorderPoint > 0 ? Math.min((availableStock / reorderPoint) * 100, 100) : availableStock > 0 ? 100 : 0;
+  const stockUnit = availableStock === 1 ? "unit" : "units";
+  const reorderUnit = reorderPoint === 1 ? "unit" : "units";
+  return <article className="stock-alert-item" data-level={level} role="listitem">
+    <span className="stock-alert-item-icon" aria-hidden="true"><Package size={18}/></span>
     <div className="stock-alert-product">
       <strong title={product.name}>{product.name || "Unnamed product"}</strong>
       <span>{product.variantLabel || "Default item"}{sku ? ` · SKU ${sku}` : ""}</span>
     </div>
-    <div className="stock-alert-quantity"><strong>{stock}</strong><span>on hand</span></div>
-    <div className="stock-alert-reorder"><span>Reorder point</span><strong>{reorderPoint}</strong></div>
+    <div className="stock-alert-level">
+      <div className="stock-alert-meter" role="meter" aria-valuenow={Math.round(stockRatio)} aria-valuemin={0} aria-valuemax={100} aria-label="Stock level relative to reorder point" aria-valuetext={`${availableStock} ${stockUnit}; reorder at ${reorderPoint} ${reorderUnit}`}>
+        <span style={{ width: `${stockRatio}%` }}/>
+      </div>
+      <small>{reorderPoint > 0 ? `Reorder at ${reorderPoint} ${reorderUnit}` : "Reorder point not set"}</small>
+    </div>
+    <div className="stock-alert-quantity">
+      <strong>{availableStock}</strong>
+      <span>{`${stockUnit} left`}</span>
+      <span className="stock-alert-status">{level === "empty" ? "Out of stock" : "Low stock"}</span>
+    </div>
   </article>;
 }
 
@@ -223,54 +251,139 @@ function NotAllowed({ role }) {
 function ComparePanel({ products, onRemove }) {
   if (!products.length) return null;
   return <section className="card panel compare-panel"><div className="panel-title"><h3>Compare products ({products.length}/3)</h3><span className="muted">Select 2 or 3 products</span></div><div className="table-wrap"><table><thead><tr><th>Product</th>{products.map((product) => <th key={idOf(product)}>{product.name}</th>)}</tr></thead><tbody>
-    {[["Price", (p) => money(productPrice(p))], ["Brand", (p) => p.brand || "—"], ["Stock", (p) => p.stock ?? 0], ["Category", (p) => val(p.category, "name") || p.category || "—"]].map(([label, render]) => <tr key={label}><th>{label}</th>{products.map((product) => <td key={idOf(product)}>{render(product)}</td>)}</tr>)}
+    {[["Price", productPriceLabel], ["Brand", (p) => p.brand || "—"], ["Stock", (p) => p.stock ?? 0], ["Category", (p) => val(p.category, "name") || p.category || "—"]].map(([label, render]) => <tr key={label}><th>{label}</th>{products.map((product) => <td key={idOf(product)}>{render(product)}</td>)}</tr>)}
     <tr><th>Selection</th>{products.map((product) => <td key={idOf(product)}><Button variant="ghost" onClick={() => onRemove(idOf(product))}>Remove</Button></td>)}</tr>
   </tbody></table></div></section>;
 }
 
 function Shell({ title, children }) {
   const { user, logout } = useAuth();
+  const adminUser = isAdmin(user);
   const [open, setOpen] = useState(false);
-  const links = user?.role === "admin" ? ADMIN_LINKS : CUSTOMER_LINKS;
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => localStorage.getItem("ims-admin-sidebar-collapsed") === "true");
+  const sidebarRef = useRef(null);
+  const mobileToggleRef = useRef(null);
+  const [unreadMessageCount, setUnreadMessageCount] = useState(0);
+  const links = user?.role === "admin"
+    ? ADMIN_LINKS.map(([section, entries]) => section === "System" && user.isSuperAdmin
+      ? [section, [...entries, ["Admin access", "/admin/access", ShieldCheck]]]
+      : [section, entries])
+    : CUSTOMER_LINKS;
   const location = useLocation();
   const navigate = useNavigate();
   const [query, setQuery] = useState("");
   useEffect(() => {
-    if (!open) return undefined;
-    const closeOnEscape = (event) => {
-      if (event.key === "Escape") setOpen(false);
+    if (adminUser) localStorage.setItem("ims-admin-sidebar-collapsed", String(sidebarCollapsed));
+  }, [adminUser, sidebarCollapsed]);
+  useEffect(() => {
+    if (!open || !window.matchMedia("(max-width: 720px)").matches) return undefined;
+    const previousOverflow = document.body.style.overflow;
+    const previousRootOverflow = document.documentElement.style.overflow;
+    const viewport = window.matchMedia("(max-width: 720px)");
+    document.body.style.overflow = "hidden";
+    document.documentElement.style.overflow = "hidden";
+    const focusableItems = () => [...(sidebarRef.current?.querySelectorAll('a[href], button:not([disabled])') || [])]
+      .filter((element) => element.getClientRects().length > 0);
+    const closeOnKeyDown = (event) => {
+      if (event.key === "Escape") {
+        setOpen(false);
+        return;
+      }
+      if (event.key !== "Tab") return;
+      const items = focusableItems();
+      if (!items.length) {
+        event.preventDefault();
+        return;
+      }
+      const first = items[0];
+      const last = items[items.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
     };
-    window.addEventListener("keydown", closeOnEscape);
-    return () => window.removeEventListener("keydown", closeOnEscape);
+    const closeOnDesktop = (event) => {
+      if (!event.matches) setOpen(false);
+    };
+    const initialFocus = window.requestAnimationFrame(() => focusableItems()[0]?.focus());
+    window.addEventListener("keydown", closeOnKeyDown);
+    viewport.addEventListener("change", closeOnDesktop);
+    return () => {
+      window.cancelAnimationFrame(initialFocus);
+      window.removeEventListener("keydown", closeOnKeyDown);
+      viewport.removeEventListener("change", closeOnDesktop);
+      document.body.style.overflow = previousOverflow;
+      document.documentElement.style.overflow = previousRootOverflow;
+      mobileToggleRef.current?.focus();
+    };
   }, [open]);
+  useEffect(() => {
+    if (!adminUser || location.pathname === "/admin/store-tools") {
+      setUnreadMessageCount(0);
+      return undefined;
+    }
+    let active = true;
+    const refreshUnreadMessages = async () => {
+      try {
+        const { data } = await api.get("/admin/messages/unread-count");
+        if (active) setUnreadMessageCount(Number(data?.unreadCount) || 0);
+      } catch (error) {
+        if (active) console.error("Unable to load unread customer-message count:", error);
+      }
+    };
+    const refreshWhenVisible = () => {
+      if (document.visibilityState === "visible") refreshUnreadMessages();
+    };
+    refreshWhenVisible();
+    const interval = window.setInterval(refreshWhenVisible, 60000);
+    document.addEventListener("visibilitychange", refreshWhenVisible);
+    window.addEventListener("admin-message-read", refreshWhenVisible);
+    return () => {
+      active = false;
+      window.clearInterval(interval);
+      document.removeEventListener("visibilitychange", refreshWhenVisible);
+      window.removeEventListener("admin-message-read", refreshWhenVisible);
+    };
+  }, [adminUser, location.pathname]);
   function signOut() {
     logout();
     navigate("/", { replace: true });
   }
-  return <div className="app-shell">
-    {open && <div className="mobile-shade" onClick={() => setOpen(false)} />}
-    <aside id="app-navigation" className={`sidebar ${open ? "open" : ""}`}>
+  return <div className={`app-shell${isAdmin(user) ? " admin-app-shell" : ""}${adminUser && sidebarCollapsed ? " sidebar-collapsed" : ""}`}>
+    {open && <button type="button" className="mobile-shade" aria-label="Close navigation menu" onClick={() => setOpen(false)} />}
+    <aside id="app-navigation" ref={sidebarRef} aria-label={adminUser ? "Admin navigation" : "Main navigation"} className={`sidebar ${open ? "open" : ""}`}>
+      {adminUser && <button type="button" className="admin-sidebar-close" onClick={() => setOpen(false)} aria-label="Close admin navigation"><X size={18}/></button>}
       <Link to={roleHome(user?.role)} className="brand-lockup" style={{ textDecoration: "none" }}>
-        <div className="brand-mark">NK</div><div><div className="brand-name">NK Gupta Stores</div><div className="brand-caption">INVENTORY MANAGEMENT</div></div>
+        <div className="brand-mark">NK</div><div><div className="brand-name">NK Gupta Stores</div><div className="brand-caption">{isAdmin(user) ? "STORE OPERATIONS" : "INVENTORY MANAGEMENT"}</div></div>
       </Link>
       {links.map(([section, entries]) => <div key={section}><div className="nav-label">{section}</div>{entries.map(([label, path, Icon]) =>
-        <Link key={path} to={path} onClick={() => setOpen(false)} className={`nav-link ${location.pathname === path || (path !== roleHome(user?.role) && location.pathname.startsWith(`${path}/`)) ? "active" : ""}`}><Icon size={17} />{label}</Link>
+        <Link key={path} to={path} onClick={() => setOpen(false)} className={`nav-link ${location.pathname === path || (path !== roleHome(user?.role) && location.pathname.startsWith(`${path}/`)) ? "active" : ""}`} aria-current={location.pathname === path || (path !== roleHome(user?.role) && location.pathname.startsWith(`${path}/`)) ? "page" : undefined}><Icon size={17} />{label}{adminUser && path === "/admin/store-tools" && unreadMessageCount > 0 && <span className="admin-nav-unread-badge" aria-label={`${unreadMessageCount} unread customer conversations`}>{unreadMessageCount > 99 ? "99+" : unreadMessageCount}</span>}</Link>
       )}</div>)}
       <div className="sidebar-bottom">
         <button className="nav-link" onClick={signOut} style={{ border: 0, background: "transparent", width: "100%" }}><LogOut size={17} />Log out</button>
-        <div className="brand-caption" style={{ padding: "10px" }}>Pokhara, Nepal · NPR</div>
+        {isAdmin(user)
+          ? <div className="admin-sidebar-footer"><span>STORE LOCATION</span><strong><MapPin size={13}/> Pokhara, Nepal</strong><small>Local currency · NPR</small></div>
+          : <div className="brand-caption" style={{ padding: "10px" }}>Pokhara, Nepal · NPR</div>}
       </div>
     </aside>
     <main className="main-area">
       <header className={`topbar${open ? " nav-open" : ""}`}>
-        <div className="topbar-left"><button type="button" onClick={() => setOpen((current) => !current)} className="icon-btn mobile-toggle" aria-label={open ? "Close navigation menu" : "Open navigation menu"} aria-expanded={open} aria-controls="app-navigation"><Menu size={20} /></button><h1>{title}</h1></div>
+        <div className="topbar-left">
+          {adminUser && <button type="button" onClick={() => setSidebarCollapsed((current) => !current)} className="icon-btn desktop-sidebar-toggle" aria-label={sidebarCollapsed ? "Show sidebar" : "Hide sidebar"} aria-expanded={!sidebarCollapsed} aria-controls="app-navigation" title={sidebarCollapsed ? "Show sidebar" : "Hide sidebar"}>{sidebarCollapsed ? <ChevronRight size={18}/> : <ChevronLeft size={18}/>}</button>}
+          <button type="button" ref={mobileToggleRef} onClick={() => setOpen((current) => !current)} className="icon-btn mobile-toggle" aria-label={open ? "Close navigation menu" : "Open navigation menu"} aria-expanded={open} aria-controls="app-navigation">{open ? <X size={20}/> : <Menu size={20}/>}</button>
+          {isAdmin(user) && <span className="admin-topbar-label"><i/> STORE WORKSPACE</span>}<h1>{title}</h1>
+        </div>
         <div className="topbar-right">
           {isAdmin(user) && <SearchBox value={query} onChange={(v) => setQuery(v)} onKeyDown={(e) => { if (e.key === "Enter" && query.trim()) navigate(`/admin/products?search=${encodeURIComponent(query.trim())}`); }} placeholder="Search products..." />}
-          <div className="user-chip"><div className="avatar">{(user?.name || "N").slice(0, 1).toUpperCase()}</div><span className="user-text">{user?.name || user?.email || user?.role}</span><ChevronDown size={14} color="#9aa1ad" /></div>
-          <Button variant="secondary" className="topbar-logout" aria-label="Log out" onClick={signOut}><LogOut size={15}/><span>Log out</span></Button>
+          {isAdmin(user)
+            ? <div className="user-chip admin-user-chip"><div className="avatar">{(user?.name || "A").slice(0, 1).toUpperCase()}</div><span className="admin-user-meta"><strong>{user?.name || "Store admin"}</strong><small>Administrator</small></span></div>
+            : <><div className="user-chip"><div className="avatar">{(user?.name || "N").slice(0, 1).toUpperCase()}</div><span className="user-text">{user?.name || user?.email || user?.role}</span><ChevronDown size={14} color="#9aa1ad" /></div><Button variant="secondary" className="topbar-logout" aria-label="Log out" onClick={signOut}><LogOut size={15}/><span>Log out</span></Button></>}
         </div>
       </header>
-      <div className="content">{children}</div>
+      <div className={`content${isAdmin(user) ? " admin-content" : ""}`}>{children}</div>
     </main>
   </div>;
 }
@@ -297,6 +410,9 @@ function AuthPage({ register = false, adminOnly = false }) {
   const [confirmPassword, setConfirmPassword] = useState("");
   const [acceptedLegal, setAcceptedLegal] = useState(false);
   const [confirmedAdult, setConfirmedAdult] = useState(false);
+  const [requestAdminAccess, setRequestAdminAccess] = useState(false);
+  const [adminAccessReason, setAdminAccessReason] = useState("");
+  const [registeredUser, setRegisteredUser] = useState(null);
   const [adminPhone, setAdminPhone] = useState("");
   const [phoneCode, setPhoneCode] = useState("");
   const [phoneConfirmation, setPhoneConfirmation] = useState(null);
@@ -340,10 +456,6 @@ function AuthPage({ register = false, adminOnly = false }) {
   function navigateAfterAuth(current, fallback) {
     if (current?.role === "customer" && !current.emailVerified) {
       navigate("/verify-email", { replace: true, state: { from: fallback } });
-      return;
-    }
-    if (current?.role === "customer" && !current.phoneVerified) {
-      navigate("/verify-phone", { replace: true, state: { from: fallback, phone: current.phone || "" } });
       return;
     }
     navigate(fallback, { replace: true });
@@ -454,12 +566,26 @@ function AuthPage({ register = false, adminOnly = false }) {
       setError("The passwords do not match.");
       return;
     }
+    if (register && requestAdminAccess && adminAccessReason.trim().length < 10) {
+      setError("Please explain why you need administrator access (at least 10 characters).");
+      return;
+    }
     setBusy(true);
     try {
       let current;
       let firebaseUser;
       let firebaseCreated = false;
-      if (register) current = await signUp(form);
+      if (register) {
+        current = registeredUser || await signUp(form);
+        if (!registeredUser) setRegisteredUser(current);
+        if (requestAdminAccess) {
+          try {
+            await api.post("/account/admin-access-request", { reason: adminAccessReason.trim() });
+          } catch (requestError) {
+            throw new Error(`Your account was created, but the administrator access request was not submitted. ${messageOf(requestError)}`);
+          }
+        }
+      }
       else {
         try {
           current = await login({ ...form, role });
@@ -574,14 +700,20 @@ function AuthPage({ register = false, adminOnly = false }) {
             <div className="firebase-recaptcha-container" ref={phoneRecaptchaRef} />
           </> : <form id={register ? "signup-form" : undefined} className="auth-form" noValidate onSubmit={submit}>
             <div className="auth-fields-grid">
-              {register && <label className="field"><span>Full name</span><input required autoComplete="name" value={form.name || ""} onChange={(e) => put("name", e.target.value)} placeholder="Your full name" minLength={2} /></label>}
-              <label className={`field${register ? "" : " auth-field-full"}`}><span>Email address</span><input required type="email" autoComplete="email" value={form.email || ""} onChange={(e) => { put("email", e.target.value); setError(""); }} placeholder="you@example.com" /></label>
-              <label className={`field${register ? "" : " auth-field-full"}`}><span>Password</span><input required type="password" autoComplete={register ? "new-password" : "current-password"} minLength={8} value={form.password || ""} onChange={(e) => put("password", e.target.value)} placeholder="At least 8 characters" /></label>
-              {register && <label className="field"><span>Confirm password</span><input required type="password" autoComplete="new-password" minLength={8} value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} placeholder="Re-enter your password" /></label>}
+              {register && <label className="field"><span>Full name</span><input required autoComplete="name" value={form.name || ""} onChange={(e) => put("name", e.target.value)} placeholder="Your full name" minLength={2} disabled={Boolean(registeredUser)} /></label>}
+              <label className={`field${register ? "" : " auth-field-full"}`}><span>Email address</span><input required type="email" autoComplete="email" value={form.email || ""} onChange={(e) => { put("email", e.target.value); setError(""); }} placeholder="you@example.com" disabled={Boolean(registeredUser)} /></label>
+              <label className={`field${register ? "" : " auth-field-full"}`}><span>Password</span><input required type="password" autoComplete={register ? "new-password" : "current-password"} minLength={8} value={form.password || ""} onChange={(e) => put("password", e.target.value)} placeholder="At least 8 characters" disabled={Boolean(registeredUser)} /></label>
+              {register && <label className="field"><span>Confirm password</span><input required type="password" autoComplete="new-password" minLength={8} value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} placeholder="Re-enter your password" disabled={Boolean(registeredUser)} /></label>}
             </div>
             {error && <div className="auth-error" role="alert">{error}</div>}
             {!register && <div className="auth-forgot-link"><Link to={adminOnly ? "/admin/forgot-password" : "/forgot-password"}>Forgot password?</Link></div>}
             {register && <>
+              <fieldset className="auth-admin-access-request">
+                <legend>Administrator access (optional)</legend>
+                <label className="auth-admin-access-option"><input type="checkbox" checked={requestAdminAccess} onChange={(event) => setRequestAdminAccess(event.target.checked)} /><span>Request administrator access</span></label>
+                <p>A super administrator reviews requests. You will remain a customer until approved.</p>
+                {requestAdminAccess && <label className="field"><span>Why do you need administrator access?</span><textarea rows={3} maxLength={1000} value={adminAccessReason} onChange={(event) => setAdminAccessReason(event.target.value)} placeholder="Describe the store responsibilities you need access for." required /></label>}
+              </fieldset>
               {legalConsents}
               {!googleConsentComplete && <p id="signup-consent-required" className="auth-google-note" role="status">Complete the required confirmations before creating an account or continuing with Google.</p>}
             </>}
@@ -609,6 +741,8 @@ function AuthPage({ register = false, adminOnly = false }) {
             </div>
           </>}
           {!adminOnly && <p className="auth-card-footer">{register ? "Already have an account?" : "Don't have an account yet?"} <Link to={register ? "/login" : "/register"}>{register ? "Sign in" : "Create account"}</Link></p>}
+          {!register && !adminOnly && <p className="auth-card-footer">Administrator? <Link to="/admin/login">Sign in here</Link></p>}
+          {adminOnly && <p className="auth-card-footer">Need administrator access? <Link to="/register">Create an account and request it</Link></p>}
         </div>
       </section>
     </main>
@@ -627,8 +761,6 @@ function GoogleOAuthCallback() {
       const destination = returnTo || roleHome(user.role);
       if (user.role === "customer" && !user.emailVerified) {
         navigate("/verify-email", { replace: true, state: { from: destination } });
-      } else if (user.role === "customer" && !user.phoneVerified) {
-        navigate("/verify-phone", { replace: true, state: { from: destination, phone: user.phone || "" } });
       } else {
         navigate(destination, { replace: true });
       }
@@ -697,7 +829,9 @@ function ForgotPasswordPage({ adminOnly = false }) {
 
 function AdminDashboard() {
   const [data, setData] = useState(null); const [loading, setLoading] = useState(true); const { toast, notify, dismiss } = useToast();
+  const [inventoryAlertsHidden, setInventoryAlertsHidden] = useState(() => localStorage.getItem("ims-admin-inventory-alerts-hidden") === "true");
   useEffect(() => { api.get("/dashboard").then((r) => setData(r.data?.data || r.data)).catch((e) => notify(messageOf(e), "error")).finally(() => setLoading(false)); }, []);
+  useEffect(() => { localStorage.setItem("ims-admin-inventory-alerts-hidden", String(inventoryAlertsHidden)); }, [inventoryAlertsHidden]);
   if (loading) return <Spinner />;
   const stats = data?.summary || data?.stats || data || {};
   const sales = data?.monthlySales || data?.salesByMonth || [];
@@ -705,22 +839,62 @@ function AdminDashboard() {
   const orders = data?.recentOrders || [];
   const feedback = data?.recentFeedback || [];
   const reorderAlerts = data?.reorderAlerts || [];
-  return <div className="admin-dashboard-page"><Toast toast={toast} dismiss={dismiss} /><div className="page-heading"><div><h2>Good day, welcome back</h2><div className="muted">Here’s what’s happening with your store today.</div></div><div className="muted">{new Date().toLocaleDateString("en-NP", { weekday: "long", day: "numeric", month: "long", year: "numeric" })}</div></div>
+  const visibleAlerts = reorderAlerts.slice(0, 5);
+  return <div className="admin-dashboard-page"><Toast toast={toast} dismiss={dismiss} />
+    <header className="dashboard-welcome">
+      <div className="dashboard-welcome-copy">
+        <span className="dashboard-eyebrow"><Activity size={14}/> STORE OVERVIEW</span>
+        <h2>Today at NK Gupta Stores</h2>
+        <p>Sales, orders, and stock that need a look.</p>
+      </div>
+      <div className="dashboard-welcome-meta">
+        <span className="dashboard-date">{new Date().toLocaleDateString("en-NP", { weekday: "long", day: "numeric", month: "long", year: "numeric" })}</span>
+        <Link to="/admin/inventory" className="dashboard-quick-link">Manage inventory <ArrowUpRight size={15}/></Link>
+      </div>
+    </header>
     <div className="stat-grid">
       <StatCard label="Total revenue" value={money(val(stats, "totalRevenue", "revenue"))} note="Across all completed sales" icon={CircleDollarSign} />
       <StatCard label="New orders" value={val(stats, "newOrders", "orderCount") ?? "0"} note="Orders awaiting action" icon={ClipboardList} />
       <StatCard label="Active products" value={val(stats, "activeProducts", "productCount") ?? "0"} note="Listed in your catalogue" icon={Package} />
       <StatCard label="Active customers" value={val(stats, "activeCustomers", "customerCount") ?? "0"} note="Registered store customers" icon={Users} />
     </div>
-    {reorderAlerts.length > 0 && <section className="card panel reorder-alerts stock-alerts"><div className="panel-title"><h3><AlertTriangle size={16}/> Stock running low</h3><Link to="/admin/inventory" className="muted">Review inventory →</Link></div><p className="stock-alert-help">These items have reached their reorder point. Add stock from the Inventory page to avoid running out.</p><div className="stock-alert-list">{reorderAlerts.slice(0, 5).map((product, index) => <StockAlertItem key={`${idOf(product) || product.product || product.sku || product.name || "alert"}-${product.variantId || product.sku || index}`} product={product}/>)}</div></section>}
-    <div className="grid-2"><section className="card panel"><div className="panel-title"><h3>Monthly sales</h3><small>NK Gold & Action Flame</small></div><div className="chart">{sales.length ? <ResponsiveContainer width="100%" height="100%"><AreaChart data={sales}><defs><linearGradient id="redFill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#b91c1c" stopOpacity={.18}/><stop offset="100%" stopColor="#b91c1c" stopOpacity={0}/></linearGradient><linearGradient id="blueFill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#405579" stopOpacity={.14}/><stop offset="100%" stopColor="#405579" stopOpacity={0}/></linearGradient></defs><CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#eff0f3"/><XAxis dataKey="month" tick={{ fontSize: 10 }} axisLine={false} tickLine={false}/><YAxis tick={{ fontSize: 10 }} axisLine={false} tickLine={false}/><Tooltip formatter={(n) => money(n)}/><Area type="monotone" dataKey="nkGold" name="NK Gold" stroke="#b91c1c" fill="url(#redFill)" strokeWidth={2}/><Area type="monotone" dataKey="actionFlame" name="Action Flame" stroke="#405579" fill="url(#blueFill)" strokeWidth={2}/></AreaChart></ResponsiveContainer> : <EmptyState title="Sales data will appear here" text="Sales reports populate as orders are completed."/>}</div></section>
-      <section className="card panel"><div className="panel-title"><h3>Stock by category</h3><small>Current inventory units</small></div><div className="chart">{stock.length ? <ResponsiveContainer width="100%" height="100%"><PieChart><Pie data={stock} dataKey="stock" nameKey="name" cx="50%" cy="48%" innerRadius={58} outerRadius={90} paddingAngle={3}>{stock.map((_, i) => <Cell key={i} fill={BRAND_COLORS[i % BRAND_COLORS.length]}/>)}</Pie><Tooltip/><LegendCustom data={stock}/></PieChart></ResponsiveContainer> : <EmptyState title="No stock summary yet" />}</div></section></div>
+    <section className={`card panel stock-alerts${reorderAlerts.length ? " has-alerts" : " is-clear"}`}>
+      <div className="stock-alert-heading">
+        <div className="stock-alert-title">
+          <span className="stock-alert-heading-icon" aria-hidden="true">{reorderAlerts.length ? <AlertTriangle size={19}/> : <Check size={19}/>}</span>
+          <div>
+            <span className="stock-alert-kicker">INVENTORY HEALTH</span>
+            <h3>{reorderAlerts.length ? "Stock needs attention" : "Stock levels look good"}</h3>
+          </div>
+        </div>
+        <div className="stock-alert-heading-actions">
+          {reorderAlerts.length > 0 && <span className="stock-alert-count">{visibleAlerts.length} {visibleAlerts.length === 1 ? "product" : "products"}</span>}
+          <Link to="/admin/inventory" className="stock-alert-action">Review inventory <ArrowUpRight size={15}/></Link>
+          <button type="button" className="stock-alert-toggle" onClick={() => setInventoryAlertsHidden((hidden) => !hidden)} aria-expanded={!inventoryAlertsHidden} aria-controls="dashboard-inventory-alerts" title={inventoryAlertsHidden ? "Show inventory products" : "Hide inventory products"}>
+            {inventoryAlertsHidden ? <Eye size={14}/> : <EyeOff size={14}/>}
+            {inventoryAlertsHidden ? "Show products" : "Hide products"}
+          </button>
+        </div>
+      </div>
+      <div id="dashboard-inventory-alerts" hidden={inventoryAlertsHidden}>
+        {reorderAlerts.length > 0
+          ? <>
+            <p className="stock-alert-help">Prioritized products at or below their reorder point. Restock them to keep orders moving.</p>
+            <div className="stock-alert-list" role="list" aria-label="Products that need restocking">
+              {visibleAlerts.map((product, index) => <StockAlertItem key={`${idOf(product) || product.product || product.sku || product.name || "alert"}-${product.variantId || product.sku || index}`} product={product}/>)}
+            </div>
+            {reorderAlerts.length > visibleAlerts.length && <p className="stock-alert-more">Showing the 5 most urgent items. Open inventory to review all stock levels.</p>}
+          </>
+          : <p className="stock-alert-help">No products are currently at or below their reorder point.</p>}
+      </div>
+    </section>
+    <Suspense fallback={<div className="grid-2"><section className="card panel"><Spinner/></section><section className="card panel"><Spinner/></section></div>}>
+      <ChartVisualizations mode="dashboard" sales={sales} stock={stock}/>
+    </Suspense>
     <div className="grid-2"><section className="card table-panel"><div className="panel panel-title" style={{ marginBottom: 0 }}><h3>Recent orders</h3><Link to="/admin/orders" className="muted" style={{ textDecoration: "none" }}>View all →</Link></div><DataTable columns={[{ key: "orderNumber", label: "Order" }, { key: "customer", label: "Customer", render: (v, row) => val(v, "name") || row.customerName || "—" }, { key: "total", label: "Amount", render: (v, row) => money(v ?? row.totalAmount) }, { key: "status", label: "Status", render: (v) => <StatusBadge value={v}/> }]} rows={orders.slice(0, 5)} /></section>
       <section className="card table-panel"><div className="panel panel-title" style={{ marginBottom: 0 }}><h3>Recent feedback</h3><Link to="/admin/feedback" className="muted" style={{ textDecoration: "none" }}>View all →</Link></div><DataTable columns={[{ key: "user", label: "Customer", render: (v, row) => val(v, "name") || row.customerName || "Customer" }, { key: "rating", label: "Rating", render: (v) => <RatingValue value={v}/> }, { key: "comment", label: "Feedback", render: (v) => <span style={{ whiteSpace: "normal" }}>{v || "—"}</span> }]} rows={feedback.slice(0, 5)} /></section></div>
   </div>;
 }
-function LegendCustom({ data }) { return <div className="admin-chart-legend">{data.slice(0, 5).map((item, i) => <span key={`${item.name || "stock"}-${i}`}><i style={{ background: BRAND_COLORS[i] }}/>{item.name}</span>)}</div>; }
-
 const RESOURCE_CONFIG = {
   products: { title: "Products", singular: "Product", icon: Package, fields: [["name", "Product name", "text"], ["sku", "SKU", "text"], ["brand", "Brand", "select", ["NK Gold", "Action Flame"]], ["category", "Category", "text"], ["costPrice", "Cost price (NPR)", "number"], ["sellingPrice", "Selling price (NPR)", "number"], ["stock", "Stock quantity", "number"], ["minStock", "Low-stock threshold", "number"], ["availabilityStatus", "Availability", "select", ["in-stock", "pre-order"]]] },
   categories: { title: "Categories", singular: "Category", icon: Boxes, fields: [["name", "Category name", "text"], ["description", "Description", "text"]] },
@@ -731,9 +905,25 @@ function ResourcePage({ type, readOnly = false }) {
   const config = RESOURCE_CONFIG[type]; const Icon = config.icon;
   const location = useLocation();
   const navigate = useNavigate();
-  const [rows, setRows] = useState([]); const [categories, setCategories] = useState([]); const [loading, setLoading] = useState(true); const [search, setSearch] = useState(() => new URLSearchParams(location.search).get("search") || ""); const [modal, setModal] = useState(null); const [form, setForm] = useState({}); const [busy, setBusy] = useState(false); const [filter, setFilter] = useState(""); const [categoryFilter, setCategoryFilter] = useState(""); const [compareIds, setCompareIds] = useState([]); const { toast, notify, dismiss } = useToast();
+  const [rows, setRows] = useState([]); const [categories, setCategories] = useState([]); const [loading, setLoading] = useState(true); const [search, setSearch] = useState(() => new URLSearchParams(location.search).get("search") || ""); const [modal, setModal] = useState(null); const [form, setForm] = useState({}); const [busy, setBusy] = useState(false); const [filter, setFilter] = useState(""); const [categoryFilter, setCategoryFilter] = useState(""); const [compareIds, setCompareIds] = useState([]); const [customerListPage, setCustomerListPage] = useState(1); const [customerListPages, setCustomerListPages] = useState(1); const [customerListTotal, setCustomerListTotal] = useState(0); const [loadingMoreCustomers, setLoadingMoreCustomers] = useState(false); const customerListSearch = useRef(search); const { toast, notify, dismiss } = useToast();
   const endpoint = `/${type}`;
-  const load = () => { setLoading(true); api.get(endpoint, { params: { search, brand: filter || undefined, page: 1, limit: 100 } }).then((r) => setRows(unwrap(r))).catch((e) => notify(messageOf(e), "error")).finally(() => setLoading(false)); };
+  const load = () => { setLoading(true); customerListSearch.current = search; api.get(endpoint, { params: { search, brand: filter || undefined, page: 1, limit: 100 } }).then((r) => { setRows(unwrap(r)); if (type === "customers") { setCustomerListPage(1); setCustomerListPages(r.data?.pagination?.pages || 1); setCustomerListTotal(r.data?.pagination?.total || 0); } }).catch((e) => notify(messageOf(e), "error")).finally(() => setLoading(false)); };
+  async function loadMoreCustomers() {
+    const nextPage = customerListPage + 1;
+    if (loadingMoreCustomers || nextPage > customerListPages) return;
+    setLoadingMoreCustomers(true);
+    try {
+      const response = await api.get(endpoint, { params: { search: customerListSearch.current, page: nextPage, limit: 100 } });
+      setRows((current) => [...current, ...unwrap(response)]);
+      setCustomerListPage(nextPage);
+      setCustomerListPages(response.data?.pagination?.pages || customerListPages);
+      setCustomerListTotal(response.data?.pagination?.total || customerListTotal);
+    } catch (error) {
+      notify(messageOf(error), "error");
+    } finally {
+      setLoadingMoreCustomers(false);
+    }
+  }
   useEffect(() => { load(); if (type === "products" && !readOnly) api.get("/categories", { params: { limit: 100 } }).then((result) => setCategories(unwrap(result))).catch((e) => notify(messageOf(e), "error")); }, [type, readOnly]);
   useEffect(() => { setSearch(new URLSearchParams(location.search).get("search") || ""); }, [location.search]);
   const filtered = rows.filter((row) => {
@@ -786,26 +976,256 @@ function ResourcePage({ type, readOnly = false }) {
     catch (e) { notify(messageOf(e), "error"); }
   }
   const totalStockOf = (row) => row.variants?.length
-    ? row.variants.reduce((sum, variant) => sum + Number(variant.stock || 0), 0)
+    ? row.variants.reduce((sum, variant) => {
+      const stock = Number(variant.stock ?? 0);
+      return sum + (Number.isFinite(stock) ? stock : 0);
+    }, 0)
     : Number(row.stock ?? row.quantity ?? 0);
-  const stockStatus = (row) => totalStockOf(row) <= 0 ? "Out of stock" : totalStockOf(row) <= (row.minStock || 5) ? "Low stock" : "In stock";
+  const stockStatus = (row) => {
+    const stock = totalStockOf(row);
+    if (stock <= 0) return "Out of stock";
+    if (row.variants?.length) {
+      const needsRestock = row.variants.some((variant) => {
+        const variantStock = Number(variant.stock ?? 0);
+        const reorderPoint = Number(variant.lowStockLevel ?? 0);
+        return Number.isFinite(variantStock) && Number.isFinite(reorderPoint) && variantStock <= reorderPoint;
+      });
+      return needsRestock ? "Low stock" : "In stock";
+    }
+    const reorderPoint = Number(row.minStock ?? 0);
+    return Number.isFinite(reorderPoint) && stock <= reorderPoint ? "Low stock" : "In stock";
+  };
   const columns = type === "products" ? [
     { key: "name", label: "Product", render: (v, row) => <div style={{ display: "flex", gap: 10, alignItems: "center" }}>{productImage(row) ? <img src={productImage(row)} alt="" onError={(e) => { e.currentTarget.onerror = null; e.currentTarget.src = FALLBACK_IMAGE; }} style={{ width: 34, height: 34, borderRadius: 6, objectFit: "cover" }}/> : <div className="avatar"><Package size={15}/></div>}<div><b style={{ color: "#323a47" }}>{v}</b><div className="muted" style={{ fontSize: 10 }}>{row.sku || "No SKU"}</div></div></div> },
-    { key: "brand", label: "Brand" }, { key: "category", label: "Category", render: (v) => val(v, "name") || v || "—" }, { key: "sellingPrice", label: "Price", render: (v, row) => money(v ?? row.price) }, { key: "stock", label: "Stock", render: (_v, row) => <><b>{totalStockOf(row)}</b><div style={{ marginTop: 3 }}><StatusBadge value={stockStatus(row)}/></div></> },
-    { key: "availabilityStatus", label: "Availability", render: (v, row) => <StatusBadge value={v || "in-stock"}/> },
+    { key: "brand", label: "Brand" }, { key: "category", label: "Category", render: (v) => val(v, "name") || v || "—" }, { key: "sellingPrice", label: "Price", render: (_v, row) => productPriceLabel(row) }, { key: "stock", label: "Stock", render: (_v, row) => <><b>{totalStockOf(row)}</b><div style={{ marginTop: 3 }}><StatusBadge value={stockStatus(row)}/></div></> },
+    { key: "availabilityStatus", label: "Order mode", render: (v) => <StatusBadge value={v === "pre-order" ? "Pre-order" : "Regular"}/> },
     { key: "actions", label: "", render: (_, row) => <div style={{ display: "flex", gap: 4 }}><Button variant="ghost" onClick={(e) => { e.stopPropagation(); toggleCompare(row); }}><GitCompareArrows size={14}/>{compareIds.includes(idOf(row)) ? "Selected" : "Compare"}</Button><Button variant="ghost" onClick={(e) => { e.stopPropagation(); navigate(`/admin/products/${idOf(row)}/edit`); }}>Edit</Button></div> }
   ] : type === "categories" ? [
     { key: "name", label: "Category" }, { key: "description", label: "Description" }, { key: "productCount", label: "Products", render: (v) => v ?? "—" }, { key: "actions", label: "", render: (_, row) => <Button variant="ghost" onClick={() => edit(row)}>Edit</Button> }
   ] : [
-    { key: "name", label: "Name", render: (v) => v || "—" }, { key: "email", label: "Email" }, { key: "phone", label: "Phone" }, { key: "orderCount", label: "Orders", render: (v) => v ?? "—" }, { key: "totalSpent", label: "Total spent", render: (v) => money(v) }, { key: "isActive", label: "Status", render: (v, row) => <StatusBadge value={(v ?? row.active) === false ? "inactive" : "active"}/> }, { key: "actions", label: "Actions", render: (_, row) => <Button variant="ghost" onClick={() => edit(row)}>Edit</Button> }
+    { key: "name", label: "Name", render: (v) => v || "—" }, { key: "email", label: "Email" }, { key: "phone", label: "Phone" }, { key: "orderCount", label: "Orders", render: (v) => v ?? "—" }, { key: "totalSpent", label: "Total spent", render: (v) => money(v) }, { key: "isActive", label: "Status", render: (v, row) => <StatusBadge value={(v ?? row.active) === false ? "inactive" : "active"}/> }, { key: "actions", label: "Actions", render: (_, row) => <div style={{ display: "flex", gap: 4 }}><Button variant="ghost" onClick={() => navigate(`/admin/customers/${idOf(row)}`)}>View profile</Button><Button variant="ghost" onClick={() => edit(row)}>Edit</Button></div> }
   ];
+  const tableColumns = readOnly
+    ? columns.filter((column) => column.key !== "actions")
+    : columns.map((column) => column.key === "actions" && type === "customers"
+      ? { ...column, render: (_, row) => <div style={{ display: "flex", gap: 5 }}><Button variant="ghost" onClick={() => navigate(`/admin/customers/${idOf(row)}`)}>View profile</Button><Button variant="ghost" onClick={() => edit(row)}>Edit</Button><Button variant="danger" onClick={() => activate(row)}>{(row.isActive ?? row.active) === false ? "Activate" : "Deactivate"}</Button></div> }
+      : column);
   return <><Toast toast={toast} dismiss={dismiss}/><div className="page-heading"><div><h2>{config.title}</h2><div className="muted">Manage your store {config.title.toLowerCase()}.</div></div>{!readOnly && <Button onClick={() => type === "products" ? navigate("/admin/products/new") : edit(null)}><Plus size={15}/>Add {config.singular}</Button>}</div>
-    {!readOnly && type !== "categories" && <div className="stat-grid" style={{ gridTemplateColumns: "repeat(2,minmax(0,1fr))", maxWidth: 520 }}><StatCard label={`Total ${config.title.toLowerCase()}`} value={rows.length}/><StatCard label="Active" value={rows.filter((r) => (r.isActive ?? r.active) !== false).length}/></div>}
+    {!readOnly && type !== "categories" && <div className="stat-grid" style={{ gridTemplateColumns: "repeat(2,minmax(0,1fr))", maxWidth: 520 }}><StatCard label={`Total ${config.title.toLowerCase()}`} value={type === "customers" ? customerListTotal : rows.length}/><StatCard label={type === "customers" && customerListPage < customerListPages ? "Active shown" : "Active"} value={rows.filter((r) => (r.isActive ?? r.active) !== false).length}/></div>}
     <section className="card panel table-panel"><div className="toolbar"><SearchBox value={search} onChange={(v) => setSearch(v)} placeholder={`Search ${config.title.toLowerCase()}...`}/>{type === "products" && !readOnly && <><select className="select" value={filter} onChange={(e) => setFilter(e.target.value)}><option value="">All brands</option><option>NK Gold</option><option>Action Flame</option></select><select className="select" value={categoryFilter} onChange={(e) => setCategoryFilter(e.target.value)}><option value="">All categories</option>{categories.map((category) => <option value={category.name} key={idOf(category)}>{category.name}</option>)}</select></>}</div>
-      {type === "categories" && !loading ? (filtered.length ? <div className="product-grid category-grid">{filtered.map((category) => <article className="card product-card" key={idOf(category)}><div className="product-image">{productImage(category) ? <img src={productImage(category)} alt={category.name} onError={(e) => { e.currentTarget.onerror = null; e.currentTarget.src = FALLBACK_IMAGE; }}/> : <Boxes size={34}/>}</div><h3>{category.name}</h3><div className="product-meta" style={{ minHeight: 34 }}>{category.description || "Kitchenware category"}</div><div className="product-card-bottom"><span className="muted">{category.productCount ?? 0} products</span><div style={{ display: "flex", gap: 5 }}><Button variant="secondary" onClick={() => edit(category)}>Edit</Button><Button variant="danger" onClick={async () => { if (!window.confirm(`Delete ${category.name}?`)) return; try { await api.delete(`${endpoint}/${idOf(category)}`); notify("Category deleted"); load(); } catch (e) { notify(messageOf(e), "error"); } }}>Delete</Button></div></div></article>)}</div> : <EmptyState title="No categories found"/>) : <DataTable columns={readOnly ? columns.filter((col) => col.key !== "actions") : columns.map((col) => col.key === "actions" && type === "customers" ? { ...col, render: (_, row) => <div style={{ display: "flex", gap: 5 }}><Button variant="ghost" onClick={() => edit(row)}>Edit</Button><Button variant="danger" onClick={() => activate(row)}>{(row.isActive ?? row.active) === false ? "Activate" : "Deactivate"}</Button></div> } : col)} rows={filtered} loading={loading} emptyTitle={`No ${type} found`}/>}</section>
+      {type === "categories" && !loading
+        ? (filtered.length ? <div className="product-grid category-grid">{filtered.map((category) => <article className="card product-card" key={idOf(category)}><div className="product-image">{productImage(category) ? <img src={productImage(category)} alt={category.name} onError={(e) => { e.currentTarget.onerror = null; e.currentTarget.src = FALLBACK_IMAGE; }}/> : <Boxes size={34}/>}</div><h3>{category.name}</h3><div className="product-meta" style={{ minHeight: 34 }}>{category.description || "Kitchenware category"}</div><div className="product-card-bottom"><span className="muted">{category.productCount ?? 0} products</span><div style={{ display: "flex", gap: 5 }}><Button variant="secondary" onClick={() => edit(category)}>Edit</Button><Button variant="danger" onClick={async () => { if (!window.confirm(`Delete ${category.name}?`)) return; try { await api.delete(`${endpoint}/${idOf(category)}`); notify("Category deleted"); load(); } catch (e) { notify(messageOf(e), "error"); } }}>Delete</Button></div></div></article>)}</div> : <EmptyState title="No categories found"/>)
+        : type === "products" ? <>
+          <div className="admin-products-desktop-table"><DataTable columns={tableColumns} rows={filtered} loading={loading} emptyTitle={`No ${type} found`}/></div>
+          <div className="admin-products-mobile-list">
+            {loading ? <Spinner/> : filtered.length ? filtered.map((row) => {
+              const image = productImage(row);
+              const categoryName = val(row.category, "name") || (typeof row.category === "string" ? row.category : "—");
+              const orderMode = row.availabilityStatus === "pre-order" ? "Pre-order" : "Regular";
+              return <article className="admin-product-mobile-card" key={idOf(row)}>
+                <div className="admin-product-mobile-heading">
+                  <span className="admin-product-mobile-image">
+                    {image ? <img src={image} alt="" onError={(event) => { event.currentTarget.onerror = null; event.currentTarget.src = FALLBACK_IMAGE; }}/> : <Package size={22} aria-hidden="true"/>}
+                  </span>
+                  <div className="admin-product-mobile-identity">
+                    <strong title={row.name}>{row.name || "Untitled product"}</strong>
+                    <StatusBadge value={stockStatus(row)}/>
+                  </div>
+                </div>
+                <details className="admin-product-mobile-more">
+                  <summary>More <ChevronDown size={15} aria-hidden="true"/></summary>
+                  <div className="admin-product-mobile-more-content">
+                    <div className="admin-product-mobile-fields">
+                      <span><small>SKU</small><strong>{row.sku || "—"}</strong></span>
+                      <span><small>Brand</small><strong>{row.brand || "—"}</strong></span>
+                      <span><small>Category</small><strong>{categoryName}</strong></span>
+                      <span><small>Price</small><strong>{productPriceLabel(row)}</strong></span>
+                      <span><small>Stock</small><strong>{totalStockOf(row)} · {stockStatus(row)}</strong></span>
+                      <span><small>Order mode</small><strong>{orderMode}</strong></span>
+                    </div>
+                    {!readOnly && <div className="admin-product-mobile-actions">
+                      <Button type="button" variant="secondary" onClick={() => toggleCompare(row)}><GitCompareArrows size={14}/>{compareIds.includes(idOf(row)) ? "Selected" : "Compare"}</Button>
+                      <Button type="button" variant="ghost" onClick={() => navigate(`/admin/products/${idOf(row)}/edit`)}>Edit</Button>
+                    </div>}
+                  </div>
+                </details>
+              </article>;
+            }) : <EmptyState title={`No ${type} found`}/>}
+          </div>
+        </>
+        : type === "customers" ? <>
+          <div className="admin-customers-desktop-table"><DataTable columns={tableColumns} rows={filtered} loading={loading} emptyTitle={`No ${type} found`}/></div>
+          <div className="admin-customers-mobile-list">
+            {loading ? <Spinner/> : filtered.length ? filtered.map((row) => {
+              const name = String(row.name || "").trim() || "Unnamed customer";
+              const active = (row.isActive ?? row.active) !== false;
+              return <article className="admin-customer-mobile-card" key={idOf(row)}>
+                <div className="admin-customer-mobile-heading">
+                  <span className="admin-customer-mobile-avatar" aria-hidden="true">{name.charAt(0).toUpperCase()}</span>
+                  <div className="admin-customer-mobile-identity">
+                    <strong>{name}</strong>
+                    {row.email ? <a href={`mailto:${row.email}`} title={row.email}>{row.email}</a> : <span>No email on file</span>}
+                  </div>
+                  <StatusBadge value={active ? "active" : "inactive"}/>
+                </div>
+                <details className="admin-customer-mobile-more">
+                  <summary>More <ChevronDown size={15} aria-hidden="true"/></summary>
+                  <div className="admin-customer-mobile-more-content">
+                    <div className="admin-customer-mobile-metrics">
+                      <span><small>Orders</small><strong>{row.orderCount ?? "—"}</strong></span>
+                      <span><small>Total spent</small><strong>{money(row.totalSpent)}</strong></span>
+                    </div>
+                    <div className="admin-customer-mobile-phone"><small>Phone</small><strong>{row.phone || "Not provided"}</strong></div>
+                    {!readOnly && <div className="admin-customer-mobile-actions">
+                      <Button type="button" variant="secondary" onClick={() => navigate(`/admin/customers/${idOf(row)}`)}>View profile</Button>
+                      <Button type="button" variant="ghost" onClick={() => edit(row)}>Edit</Button>
+                      <Button type="button" variant="danger" onClick={() => activate(row)}>{active ? "Deactivate" : "Activate"}</Button>
+                    </div>}
+                  </div>
+                </details>
+              </article>;
+            }) : <EmptyState title={`No ${type} found`}/>}
+          </div>
+        </> : <DataTable columns={tableColumns} rows={filtered} loading={loading} emptyTitle={`No ${type} found`}/>}
+    </section>
+    {type === "customers" && customerListPage < customerListPages && <div className="customer-profile-pagination"><span>Showing {rows.length} of {customerListTotal} customers</span><Button type="button" variant="secondary" disabled={loadingMoreCustomers} onClick={loadMoreCustomers}>{loadingMoreCustomers ? "Loading..." : "Load more customers"}</Button></div>}
     {modal !== null && <Modal title={`${modal?._id || modal?.id ? "Edit" : "Add"} ${config.singular}`} onClose={() => setModal(null)}><form onSubmit={save}><div className="form-grid">{config.fields.map(([key, label, kind, options]) => <label className="field" key={key}><span>{label}</span>{key === "category" && type === "products" ? <select required value={form[key] || ""} onChange={(e) => setForm({ ...form, [key]: e.target.value })}><option value="">Choose category</option>{categories.map((category) => <option key={idOf(category)} value={idOf(category)}>{category.name}</option>)}</select> : kind === "select" ? <select required value={form[key] || ""} onChange={(e) => setForm({ ...form, [key]: e.target.value })}><option value="">Choose brand</option>{options.map((op) => <option key={op}>{op}</option>)}</select> : <input required={["name", "email", "brand", "costPrice", "sellingPrice"].includes(key) || (key === "password" && !modal?._id && !modal?.id)} minLength={kind === "password" ? 8 : undefined} disabled={key === "stock" && Boolean(modal?._id || modal?.id)} type={kind} min={kind === "number" ? 0 : undefined} value={form[key] ?? ""} onChange={(e) => setForm({ ...form, [key]: e.target.value })}/>}</label>)}
       {(type === "products" || type === "categories") && <label className="field"><span>{type === "products" ? "Product image" : "Category image"}</span><input type="file" accept="image/*" onChange={async (e) => { const file = e.target.files?.[0]; if (!file) return; const body = new FormData(); body.append("image", file); try { const r = await api.post("/uploads", body); setForm((current) => ({ ...current, imageUrl: r.data.data?.url || r.data.url || "" })); notify("Image uploaded"); } catch (err) { notify(messageOf(err), "error"); } }}/></label>}</div><div className="form-actions"><Button type="button" variant="secondary" onClick={() => setModal(null)}>Cancel</Button><Button disabled={busy}>{busy ? "Saving..." : "Save changes"}</Button></div></form></Modal>}
     {type === "products" && !readOnly && <ComparePanel products={compareIds.map((id) => rows.find((row) => idOf(row) === id)).filter(Boolean)} onRemove={(id) => setCompareIds((current) => current.filter((value) => value !== id))}/>}
+  </>;
+}
+
+function CustomerProfilePage() {
+  const { id } = useParams();
+  const navigate = useNavigate();
+  const [profile, setProfile] = useState(null);
+  const [pagination, setPagination] = useState(null);
+  const [section, setSection] = useState("profile");
+  const [page, setPage] = useState(1);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
+  const { toast, notify, dismiss } = useToast();
+
+  useEffect(() => {
+    setSection("profile");
+    setPage(1);
+  }, [id]);
+
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    setLoadError("");
+    api.get(`/customers/${id}/profile`, { params: { page, limit: 20 } })
+      .then(({ data }) => {
+        if (!active) return;
+        setProfile(data.data);
+        setPagination(data.pagination);
+      })
+      .catch((error) => {
+        if (!active) return;
+        setLoadError(messageOf(error));
+        notify(messageOf(error), "error");
+      })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [id, page]);
+
+  const currentProfile = profile?.customer && String(idOf(profile.customer)) === String(id) ? profile : null;
+  const customer = currentProfile?.customer;
+  const tabs = [
+    ["profile", "Customer details"], ["orders", "Orders"], ["returns", "Returns"],
+    ["productRequests", "Product requests"], ["messages", "Messages"],
+  ];
+  const historyPages = pagination?.[section];
+
+  function changeSection(nextSection) {
+    setSection(nextSection);
+    setPage(1);
+  }
+
+  return <>
+    <Toast toast={toast} dismiss={dismiss}/>
+    <div className="page-heading">
+      <div><button className="store-text-link" type="button" onClick={() => navigate("/admin/customers")}>← All customers</button><h2>Customer profile</h2></div>
+      {customer && <StatusBadge value={customer.isActive === false ? "inactive" : "active"}/>}
+    </div>
+    {!currentProfile && loading ? <Spinner label="Loading customer profile..."/> : loadError && !customer ? <section className="card panel"><p>{loadError}</p><Button variant="secondary" onClick={() => navigate("/admin/customers")}>Back to customers</Button></section> : customer && <>
+      <section className="card panel customer-profile-heading">
+        <div><span className="admin-section-kicker">CUSTOMER PROFILE</span><h2>{customer.name}</h2><p>{customer.email}{customer.phone ? ` · ${customer.phone}` : ""}</p></div>
+        <div className="customer-profile-joined">Customer since {new Date(customer.createdAt).toLocaleDateString()}</div>
+      </section>
+      <div className="tabs customer-profile-tabs" role="tablist" aria-label="Customer profile sections">
+        {tabs.map(([key, label]) => <button key={key} type="button" className={`tab ${section === key ? "active" : ""}`} onClick={() => changeSection(key)} role="tab" aria-selected={section === key}>{label}</button>)}
+      </div>
+      {loading && <Spinner label="Loading customer history..."/>}
+      {!loading && section === "profile" && <div className="customer-profile-grid">
+        <section className="card panel">
+          <h3>Contact and verification</h3>
+          <dl className="customer-profile-details">
+            <div><dt>Email</dt><dd><a href={`mailto:${customer.email}`}>{customer.email}</a></dd></div>
+            <div><dt>Email verification</dt><dd><StatusBadge value={customer.emailVerified ? "verified" : "not verified"}/></dd></div>
+            <div><dt>Phone</dt><dd>{customer.phone ? <a href={`tel:${customer.phone}`}>{customer.phone}</a> : "Not provided"}</dd></div>
+            <div><dt>Phone verification</dt><dd><StatusBadge value={customer.phoneVerified ? "verified" : "not verified"}/></dd></div>
+            <div><dt>Account status</dt><dd><StatusBadge value={customer.isActive === false ? "inactive" : "active"}/></dd></div>
+            <div><dt>Preferred currency</dt><dd>{customer.currencyPreference || "NPR"}</dd></div>
+          </dl>
+        </section>
+        <section className="card panel">
+          <h3>Saved addresses</h3>
+          {customer.addresses?.length ? customer.addresses.map((address, index) => <article className="customer-profile-address" key={address._id || `${address.street}-${index}`}>
+            <b>{address.label || `Address ${index + 1}`}{address.isDefault ? " · Default" : ""}</b>
+            <p>{address.contactName && `${address.contactName} · `}{address.street}</p>
+            <p>{[address.city, address.province, address.country].filter(Boolean).join(", ")}</p>
+            {address.phone && <small>{address.phone}</small>}
+          </article>) : <EmptyState title="No saved addresses"/>}
+          {customer.address && <p className="muted">Legacy address: {customer.address}</p>}
+        </section>
+        <div className="customer-profile-stats">
+          <StatCard label="Orders" value={pagination?.orders?.total ?? 0}/>
+          <StatCard label="Returns" value={pagination?.returns?.total ?? 0}/>
+          <StatCard label="Product requests" value={pagination?.productRequests?.total ?? 0}/>
+        </div>
+      </div>}
+      {!loading && section === "orders" && <section className="card panel customer-profile-history">
+        <h3>Order history</h3>
+        {profile.orders.length ? profile.orders.map((order) => <article className="customer-profile-history-row" key={idOf(order)}>
+          <div className="customer-profile-history-title"><b>{order.orderNumber}</b><StatusBadge value={order.status}/></div>
+          <p>{new Date(order.createdAt).toLocaleString()} · Payment: {order.paymentStatus} · {order.paymentMethod?.toUpperCase()}</p>
+          <p>{order.items?.map((item) => `${item.name || item.product?.name || "Product"} × ${item.quantity}`).join(" · ") || "No item details"}</p>
+          <strong>{money(order.total)}</strong>
+        </article>) : <EmptyState title="No orders yet"/>}
+      </section>}
+      {!loading && section === "returns" && <section className="card panel customer-profile-history">
+        <h3>Return history</h3>
+        {profile.returns.length ? profile.returns.map((item) => <article className="customer-profile-history-row" key={idOf(item)}>
+          <div className="customer-profile-history-title"><b>{item.productName}{item.variantLabel ? ` · ${item.variantLabel}` : ""}</b><StatusBadge value={item.status}/></div>
+          <p>Order {item.order?.orderNumber || "—"} · Quantity {item.quantity} · {new Date(item.createdAt).toLocaleString()}</p>
+          <p>{item.reason}</p>
+        </article>) : <EmptyState title="No return requests"/>}
+      </section>}
+      {!loading && section === "productRequests" && <section className="card panel customer-profile-history">
+        <h3>Product requests</h3>
+        {profile.productRequests.length ? profile.productRequests.map((item) => <article className="customer-profile-history-row" key={idOf(item)}>
+          <div className="customer-profile-history-title"><b>{item.name}</b><StatusBadge value={item.status}/></div>
+          <p>Quantity {item.quantity}{item.targetPrice != null ? ` · Target price ${money(item.targetPrice)}` : ""} · {new Date(item.createdAt).toLocaleString()}</p>
+          {item.description && <p>{item.description}</p>}
+        </article>) : <EmptyState title="No product requests"/>}
+      </section>}
+      {!loading && section === "messages" && <section className="card panel customer-profile-history">
+        <h3>Message history</h3>
+        {profile.messages.length ? <div className="admin-message-history">{profile.messages.map((message) => <article className={`account-message ${message.role === "admin" ? "reply" : ""}`} key={idOf(message)}>
+          <b>{message.role === "admin" ? "Store" : customer.name}</b><p>{message.body}</p>
+          {message.product && <MessageProductCard product={message.product}/>}
+          {message.imageUrl && <MessageImage imageUrl={message.imageUrl}/>}
+          <small>{new Date(message.createdAt).toLocaleString()}</small>
+        </article>)}</div> : <EmptyState title="No messages yet"/>}
+      </section>}
+      {!loading && historyPages?.pages > 1 && section !== "profile" && section !== "messages" && <nav className="customer-profile-pagination" aria-label="Customer history pages">
+        <Button type="button" variant="secondary" disabled={page <= 1} onClick={() => setPage((value) => value - 1)}>Previous</Button>
+        <span>Page {page} of {historyPages.pages} · {historyPages.total} records</span>
+        <Button type="button" variant="secondary" disabled={page >= historyPages.pages} onClick={() => setPage((value) => value + 1)}>Next</Button>
+      </nav>}
+    </>}
   </>;
 }
 
@@ -989,17 +1409,26 @@ function ProductEditor() {
   const highlightText = form.highlightsText ?? form.highlights.join("\n");
   const tagText = form.tagsText ?? form.tags.join(", ");
   return <><Toast toast={toast} dismiss={dismiss}/><div className="page-heading"><div><Link to="/admin/products" className="muted">← Products</Link><h2 style={{ marginTop: 8 }}>{editing ? "Edit product" : "Add product"}</h2><div className="muted">Manage product details, variants and storefront visibility.</div></div></div>
-    <form className="product-editor-form" onSubmit={save}>
+    <form className="product-editor-form" onSubmit={save} onInvalid={(event) => {
+      const section = event.target.closest("details.product-editor-section");
+      if (section) section.open = true;
+    }}>
       {formError && <div className="product-editor-error" role="alert">{formError}</div>}
-      <section className="product-editor-section"><div className="product-editor-section-title"><span>01</span><div><h3>Basic</h3><p>Identify the utensil and how it is sold.</p></div></div><div className="form-grid">
+      <details className="product-editor-section" open>
+        <summary className="product-editor-section-title"><span>01</span><span className="product-editor-section-copy"><strong>Basic</strong><span>Identify the utensil and how it is sold.</span></span><span className="product-editor-section-meta">Required</span><ChevronDown size={16} aria-hidden="true"/></summary>
+        <div className="product-editor-section-content"><div className="form-grid">
         <label className="field"><span>Product name</span><input required minLength={2} maxLength={160} value={form.name} onChange={(event) => set("name", event.target.value)}/></label>
         <label className="field"><span>Brand</span><select required value={form.brand} onChange={(event) => set("brand", event.target.value)}><option value="">Select brand</option><option>NK Gold</option><option>Action Flame</option></select></label>
         <label className="field"><span>Category</span><select required value={form.category || ""} onChange={(event) => set("category", event.target.value)}><option value="">Select category</option>{categories.map((category) => <option key={idOf(category)} value={idOf(category)}>{category.name}</option>)}</select></label>
         <label className="field"><span>Unit</span><select value={form.unit} onChange={(event) => set("unit", event.target.value)}>{["pcs", "set", "kg", "dozen"].map((unit) => <option key={unit}>{unit}</option>)}</select></label>
         <label className="field"><span>Short description</span><input maxLength={300} value={form.shortDescription || ""} onChange={(event) => set("shortDescription", event.target.value)}/></label>
-      </div><label className="field"><span>Description</span><textarea maxLength={2000} value={form.description || ""} onChange={(event) => set("description", event.target.value)}/></label></section>
+        </div><label className="field"><span>Description</span><textarea maxLength={2000} value={form.description || ""} onChange={(event) => set("description", event.target.value)}/></label></div>
+      </details>
 
-      <section className="product-editor-section"><div className="product-editor-section-title"><span>02</span><div><h3>Variants</h3><p>Stock and prices are managed separately for each SKU.</p></div><Button type="button" variant="secondary" disabled={form.variants.length >= 30} onClick={() => set("variants", [...form.variants, emptyVariant()])}><Plus size={14}/>Add variant</Button></div>
+      <details className="product-editor-section">
+        <summary className="product-editor-section-title"><span>02</span><span className="product-editor-section-copy"><strong>Variants</strong><span>Stock and prices are managed separately for each SKU.</span></span><span className="product-editor-section-meta">{form.variants.length} {form.variants.length === 1 ? "variant" : "variants"}</span><ChevronDown size={16} aria-hidden="true"/></summary>
+        <div className="product-editor-section-content">
+        <div className="product-editor-section-toolbar"><Button type="button" variant="secondary" disabled={form.variants.length >= 30} onClick={() => set("variants", [...form.variants, emptyVariant()])}><Plus size={14}/>Add variant</Button></div>
         <div className="product-editor-variants">{form.variants.map((variant, index) => <article className="product-editor-variant" key={`${variant.sku || "variant"}-${index}`}><div className="product-editor-variant-heading"><b>Variant {index + 1}</b>{form.variants.length > 1 && <Button type="button" variant="ghost" onClick={() => set("variants", form.variants.filter((_, variantIndex) => variantIndex !== index))}>Remove</Button>}</div><div className="form-grid">
           <label className="field"><span>SKU</span><input required maxLength={64} value={variant.sku} onChange={(event) => setVariant(index, "sku", event.target.value)}/></label>
           <label className="field"><span>Variant label</span><input required maxLength={120} placeholder="5 L, Silver" value={variant.label} onChange={(event) => setVariant(index, "label", event.target.value)}/></label>
@@ -1015,47 +1444,66 @@ function ProductEditor() {
           <label className="field"><span>Barcode</span><input maxLength={80} value={variant.barcode} onChange={(event) => setVariant(index, "barcode", event.target.value)}/></label>
           <label className="field"><span>Variant image URL</span><input maxLength={500} value={variant.image} onChange={(event) => setVariant(index, "image", event.target.value)}/></label>
         </div></article>)}</div>
-      </section>
+        </div>
+      </details>
 
-      <section className="product-editor-section"><div className="product-editor-section-title"><span>03</span><div><h3>Pricing</h3><p>Set customer-facing prices and internal cost records.</p></div></div><div className="form-grid">
+      <details className="product-editor-section">
+        <summary className="product-editor-section-title"><span>03</span><span className="product-editor-section-copy"><strong>Pricing</strong><span>Set customer-facing prices and internal cost records.</span></span><span className="product-editor-section-meta">{form.sellingPrice ? money(form.sellingPrice) : "Set price"}</span><ChevronDown size={16} aria-hidden="true"/></summary>
+        <div className="product-editor-section-content"><div className="form-grid">
         <label className="field"><span>Base selling price (NPR)</span><input type="number" min="0" step="0.01" value={form.sellingPrice} onChange={(event) => set("sellingPrice", event.target.value)}/></label>
         <label className="field"><span>Base cost price (NPR)</span><input type="number" min="0" step="0.01" value={form.costPrice} onChange={(event) => set("costPrice", event.target.value)}/></label>
         <label className="field"><span>VAT note on price</span><select value={form.vatIncluded ? "included" : "excluded"} onChange={(event) => set("vatIncluded", event.target.value === "included")}><option value="included">VAT included in price</option><option value="excluded">VAT not included</option></select></label>
-      </div></section>
+        </div></div>
+      </details>
 
-      <section className="product-editor-section"><div className="product-editor-section-title"><span>04</span><div><h3>Inventory</h3><p>Choose availability and low-stock threshold.</p></div></div><div className="form-grid">
+      <details className="product-editor-section">
+        <summary className="product-editor-section-title"><span>04</span><span className="product-editor-section-copy"><strong>Inventory</strong><span>Choose availability and low-stock threshold.</span></span><span className="product-editor-section-meta">{form.availabilityStatus === "pre-order" ? "Pre-order" : "In stock"}</span><ChevronDown size={16} aria-hidden="true"/></summary>
+        <div className="product-editor-section-content"><div className="form-grid">
         <label className="field"><span>Low-stock alert level</span><input type="number" min="0" value={form.minStock} onChange={(event) => set("minStock", event.target.value)}/></label>
         <label className="field"><span>Availability</span><select value={form.availabilityStatus} onChange={(event) => set("availabilityStatus", event.target.value)}><option value="in-stock">In stock</option><option value="pre-order">Pre-order</option></select></label>
-      </div></section>
+        </div></div>
+      </details>
 
-      <section className="product-editor-section"><div className="product-editor-section-title"><span>05</span><div><h3>Specifications</h3><p>Provide practical details for utensil buyers.</p></div></div><div className="form-grid">
+      <details className="product-editor-section">
+        <summary className="product-editor-section-title"><span>05</span><span className="product-editor-section-copy"><strong>Specifications</strong><span>Provide practical details for utensil buyers.</span></span><span className="product-editor-section-meta">Optional</span><ChevronDown size={16} aria-hidden="true"/></summary>
+        <div className="product-editor-section-content"><div className="form-grid">
         {[
           ["material", "Material"], ["capacityLitres", "Capacity (litres)"], ["dimensionsCm", "Dimensions (cm)"],
           ["weightKg", "Weight (kg)"], ["thickness", "Thickness"], ["packContents", "Pack contents"], ["originCountry", "Origin country"],
         ].map(([key, label]) => <label className="field" key={key}><span>{label}</span><input type={["capacityLitres", "weightKg"].includes(key) ? "number" : "text"} min={["capacityLitres", "weightKg"].includes(key) ? 0 : undefined} step="0.01" maxLength={160} value={form.specs[key] ?? ""} onChange={(event) => setSpec(key, event.target.value)}/></label>)}
         <fieldset className="product-editor-compatibility"><legend>Cooktop compatibility</legend>{["gas", "induction"].map((kind) => <label key={kind}><input type="checkbox" checked={form.specs.compatibility.includes(kind)} onChange={(event) => setSpec("compatibility", event.target.checked ? [...form.specs.compatibility, kind] : form.specs.compatibility.filter((value) => value !== kind))}/>{kind}</label>)}</fieldset>
-      </div><label className="field"><span>Highlights (one per line)</span><textarea maxLength={2000} value={highlightText} onChange={(event) => set("highlightsText", event.target.value)}/></label></section>
+        </div><label className="field"><span>Highlights (one per line)</span><textarea maxLength={2000} value={highlightText} onChange={(event) => set("highlightsText", event.target.value)}/></label></div>
+      </details>
 
-      <section className="product-editor-section"><div className="product-editor-section-title"><span>06</span><div><h3>Media</h3><p>Upload up to five images. The first image is the main product photo.</p></div></div><label className="field"><span>Product images ({form.images.length}/5)</span><input type="file" accept="image/jpeg,image/png,image/webp,image/gif" multiple disabled={uploading || form.images.length >= 5} onChange={(event) => { uploadImages(event.target.files); event.target.value = ""; }}/></label>{uploading && <p className="muted">Uploading images…</p>}{form.images.length > 0 && <div className="product-editor-media-grid">{form.images.map((image, index) => <div className="product-editor-media" key={`${image}-${index}`}><img src={image.startsWith("/") ? `${apiOrigin}${image}` : image} alt={`Product image ${index + 1}`}/><span>{index === 0 ? "Main image" : `Image ${index + 1}`}</span><Button type="button" variant="ghost" onClick={() => set("images", form.images.filter((_, imageIndex) => imageIndex !== index))}>Remove</Button></div>)}</div>}</section>
+      <details className="product-editor-section">
+        <summary className="product-editor-section-title"><span>06</span><span className="product-editor-section-copy"><strong>Media</strong><span>Upload up to five images. The first image is the main product photo.</span></span><span className="product-editor-section-meta">{form.images.length} / 5 images</span><ChevronDown size={16} aria-hidden="true"/></summary>
+        <div className="product-editor-section-content"><label className="field"><span>Product images ({form.images.length}/5)</span><input type="file" accept="image/jpeg,image/png,image/webp,image/gif" multiple disabled={uploading || form.images.length >= 5} onChange={(event) => { uploadImages(event.target.files); event.target.value = ""; }}/></label>{uploading && <p className="muted">Uploading images…</p>}{form.images.length > 0 && <div className="product-editor-media-grid">{form.images.map((image, index) => <div className="product-editor-media" key={`${image}-${index}`}><img src={image.startsWith("/") ? `${apiOrigin}${image}` : image} alt={`Product image ${index + 1}`}/><span>{index === 0 ? "Main image" : `Image ${index + 1}`}</span><Button type="button" variant="ghost" onClick={() => set("images", form.images.filter((_, imageIndex) => imageIndex !== index))}>Remove</Button></div>)}</div>}</div>
+      </details>
 
-      <section className="product-editor-section"><div className="product-editor-section-title"><span>07</span><div><h3>Details</h3><p>Share care, warranty, returns and delivery information.</p></div></div><div className="form-grid">
+      <details className="product-editor-section">
+        <summary className="product-editor-section-title"><span>07</span><span className="product-editor-section-copy"><strong>Details</strong><span>Share care, warranty, returns and delivery information.</span></span><span className="product-editor-section-meta">Optional</span><ChevronDown size={16} aria-hidden="true"/></summary>
+        <div className="product-editor-section-content"><div className="form-grid">
         <label className="field"><span>Warranty (months)</span><input type="number" min="0" max="120" value={form.warrantyMonths} onChange={(event) => set("warrantyMonths", event.target.value)}/></label>
         <label className="field"><span>Care instructions</span><input maxLength={500} value={form.careInstructions || ""} onChange={(event) => set("careInstructions", event.target.value)}/></label>
         <label className="field"><span>Returns note</span><input maxLength={500} value={form.returnPolicyNote || ""} onChange={(event) => set("returnPolicyNote", event.target.value)}/></label>
         <label className="field"><span>Delivery note</span><input maxLength={500} value={form.deliveryNote || ""} onChange={(event) => set("deliveryNote", event.target.value)}/></label>
-      </div></section>
+        </div></div>
+      </details>
 
-      <section className="product-editor-section"><div className="product-editor-section-title"><span>08</span><div><h3>Visibility</h3><p>Control whether customers can find this product.</p></div></div><div className="form-grid">
+      <details className="product-editor-section">
+        <summary className="product-editor-section-title"><span>08</span><span className="product-editor-section-copy"><strong>Visibility</strong><span>Control whether customers can find this product.</span></span><span className="product-editor-section-meta">{form.status === "active" ? "Active" : "Draft"}</span><ChevronDown size={16} aria-hidden="true"/></summary>
+        <div className="product-editor-section-content"><div className="form-grid">
         <label className="field"><span>Status</span><select value={form.status} onChange={(event) => set("status", event.target.value)}><option value="active">Active</option><option value="draft">Draft</option></select></label>
         <label className="field"><span>Tags (comma separated)</span><input maxLength={500} value={tagText} onChange={(event) => set("tagsText", event.target.value)}/></label>
-      </div><div className="product-editor-flags"><label><input type="checkbox" checked={form.featured} onChange={(event) => set("featured", event.target.checked)}/>Featured</label><label><input type="checkbox" checked={form.isNew} onChange={(event) => set("isNew", event.target.checked)}/>New arrival</label></div></section>
+        </div><div className="product-editor-flags"><label><input type="checkbox" checked={form.featured} onChange={(event) => set("featured", event.target.checked)}/>Featured</label><label><input type="checkbox" checked={form.isNew} onChange={(event) => set("isNew", event.target.checked)}/>New arrival</label></div></div>
+      </details>
       <div className="product-editor-actions"><Button type="button" variant="secondary" onClick={() => navigate("/admin/products")}>Cancel</Button><Button disabled={busy || uploading}>{busy ? "Saving product..." : editing ? "Save product" : "Create product"}</Button></div>
     </form>
   </>;
 }
 
 function InventoryPage() {
-  const [summary, setSummary] = useState({}); const [movements, setMovements] = useState([]); const [products, setProducts] = useState([]); const [stockFilter, setStockFilter] = useState(""); const [loading, setLoading] = useState(true); const [form, setForm] = useState({ productId: "", variantId: "", type: "purchase", quantity: 1, reason: "restock", unitCost: "" }); const [busy, setBusy] = useState(false); const { toast, notify, dismiss } = useToast();
+  const [summary, setSummary] = useState({}); const [movements, setMovements] = useState([]); const [products, setProducts] = useState([]); const [stockFilter, setStockFilter] = useState(""); const [stockPageSize, setStockPageSize] = useState(10); const [loading, setLoading] = useState(true); const [form, setForm] = useState({ productId: "", variantId: "", type: "purchase", quantity: 1, reason: "restock", unitCost: "" }); const [busy, setBusy] = useState(false); const { toast, notify, dismiss } = useToast();
   const load = () => Promise.all([api.get("/inventory"), api.get("/inventory/movements", { params: { limit: 50 } }), api.get("/products", { params: { limit: 100 } })]).then(([a, b, c]) => { setSummary(a.data?.summary || a.data?.data?.summary || a.data); setMovements(unwrap(b)); setProducts(unwrap(c)); }).catch((e) => notify(messageOf(e), "error")).finally(() => setLoading(false));
   useEffect(() => { load(); }, []);
   async function update(e) { e.preventDefault(); setBusy(true); const payload = { ...form, quantity: Number(form.quantity) }; if (!payload.variantId) delete payload.variantId; if (form.type === "purchase" && form.unitCost !== "") payload.unitCost = Number(form.unitCost); else delete payload.unitCost; try { await api.post("/inventory/update-stock", payload); notify("Stock updated and movement recorded"); setForm({ ...form, quantity: 1, unitCost: "" }); load(); } catch (e) { notify(messageOf(e), "error"); } finally { setBusy(false); } }
@@ -1065,12 +1513,30 @@ function InventoryPage() {
     ? product.variants.map((variant) => ({ ...product, ...variant, productName: product.name, variantLabel: variant.label, variantSku: variant.sku, variantId: idOf(variant) }))
     : [product]);
   const visibleProducts = inventoryRows.filter((p) => { const stock = p.stock ?? p.quantity ?? 0; return stockFilter === "low-stock" ? stock > 0 && stock <= (p.lowStockLevel ?? p.minStock ?? 5) : stockFilter === "out-of-stock" ? stock <= 0 : stockFilter === "in-stock" ? stock > (p.lowStockLevel ?? p.minStock ?? 5) : true; });
+  const shownProducts = visibleProducts.slice(0, stockPageSize);
+  const stockQuantity = (product) => Number(product.stock ?? product.quantity ?? 0);
+  const stockStatus = (product) => stockQuantity(product) <= 0 ? "out of stock" : stockQuantity(product) <= Number(product.lowStockLevel ?? product.minStock ?? 5) ? "low stock" : "in stock";
   const reorderAlerts = summary.lowStockProducts || [];
   return <div className="inventory-page"><Toast toast={toast} dismiss={dismiss}/><div className="page-heading"><div><h2>Inventory</h2><div className="muted">See what is on hand, what needs restocking, and recent stock changes.</div></div></div><div className="stat-grid"><StatCard label="Product listings" value={summary.totalProducts ?? summary.total ?? products.length} note="Products in the catalogue" icon={Package}/><StatCard label="Above reorder point" value={summary.inStock ?? summary.inStockCount ?? "—"} note="Stock records with more than the minimum" icon={Check}/><StatCard label="Low-stock records" value={summary.lowStock ?? summary.lowStockCount ?? "—"} note="Positive stock at or below the minimum" icon={AlertTriangle}/><StatCard label="Out of stock" value={summary.outOfStock ?? summary.outOfStockCount ?? "—"} note="Stock records with no units available" icon={Boxes}/></div>
     {reorderAlerts.length > 0 && <section className="card panel reorder-alerts stock-alerts inventory-stock-alerts"><div className="panel-title"><h3><AlertTriangle size={16}/> Items to restock</h3><a className="stock-alert-action" href="#inventory-stock-update">Go to stock update ↓</a></div><p className="stock-alert-help">The quantity on hand has reached the reorder point. Use “Update stock” below to record a restock.</p><div className="stock-alert-list">{reorderAlerts.map((product, index) => <StockAlertItem key={`${idOf(product) || product.sku || product.name || "alert"}-${product.variantId || product.sku || index}`} product={product}/>)}</div></section>}
     <div className="grid-2"><section className="card panel" id="inventory-stock-update"><div className="panel-title"><h3>Update stock</h3></div><form onSubmit={update}><label className="field"><span>Product</span><select required value={form.productId} onChange={(e) => { const product = products.find((item) => String(idOf(item)) === e.target.value); setForm({ ...form, productId: e.target.value, variantId: idOf(product?.variants?.[0]) || "" }); }}><option value="">Select a product</option>{products.map((p) => <option value={idOf(p)} key={idOf(p)}>{p.name} · {p.sku || p.brand || ""}</option>)}</select></label>{selectedVariants.length > 0 && <label className="field"><span>Variant</span><select required value={form.variantId} onChange={(e) => setForm({ ...form, variantId: e.target.value })}>{selectedVariants.map((variant, index) => <option value={idOf(variant)} key={idOf(variant) || index}>{variant.label || variant.sku || `Variant ${index + 1}`} · {variant.sku}</option>)}</select></label>}<div className="form-grid"><label className="field"><span>Adjustment</span><select value={form.type} onChange={(e) => setForm({ ...form, type: e.target.value })}>{["purchase", "remove", "set"].map((x) => <option key={x} value={x}>{x === "purchase" ? "Purchase / restock" : x[0].toUpperCase() + x.slice(1)}</option>)}</select></label><label className="field"><span>Quantity</span><input type="number" min="0" required value={form.quantity} onChange={(e) => setForm({ ...form, quantity: e.target.value })}/></label></div>{form.type === "purchase" && <label className="field"><span>Unit cost (NPR, optional)</span><input type="number" min="0" step="0.01" value={form.unitCost} onChange={(e) => setForm({ ...form, unitCost: e.target.value })}/></label>}<label className="field"><span>Reason</span><select value={form.reason} onChange={(e) => setForm({ ...form, reason: e.target.value })}><option value="restock">Restock</option><option value="adjustment">Adjustment</option><option value="damage">Damaged goods</option><option value="return">Return</option></select></label><label className="field"><span>Notes</span><input value={form.notes || ""} onChange={(e) => setForm({ ...form, notes: e.target.value })} placeholder="Optional details"/></label><Button disabled={busy || !products.length}>{busy ? "Updating..." : "Update stock"}</Button></form></section>
-      <section className="card table-panel"><div className="panel panel-title"><h3>Recent movements</h3></div><DataTable loading={loading} rows={movements.slice(0, 8)} columns={[{ key: "product", label: "Product", render: (v, r) => val(v, "name") || r.productName || "Product" }, { key: "variantLabel", label: "Variant", render: (v, r) => v || val(r.variant, "label") || "Default" }, { key: "type", label: "Type" }, { key: "quantity", label: "Qty" }, { key: "reason", label: "Reason" }, { key: "createdAt", label: "Date", render: (v) => v ? new Date(v).toLocaleDateString() : "—" }]}/></section></div>
-    <section className="card table-panel inventory-stock-table" style={{ marginTop: 18 }}><div className="panel panel-title"><h3>Stock by product and variant</h3><span className="muted">{visibleProducts.length} stock records shown</span></div><label className="inventory-stock-filter"><span>Filter stock records</span><select className="select" value={stockFilter} onChange={(e) => setStockFilter(e.target.value)}><option value="">All stock statuses</option><option value="in-stock">Above reorder point</option><option value="low-stock">At or below reorder point</option><option value="out-of-stock">Out of stock</option></select></label><DataTable rows={visibleProducts} columns={[{ key: "name", label: "Product", render: (v) => <span className="inventory-product-name" title={v}>{v}</span> }, { key: "variantLabel", label: "Variant", render: (v) => v || "Default" }, { key: "sku", label: "SKU", render: (v, r) => r.variantSku || v }, { key: "brand", label: "Brand" }, { key: "stock", label: "On hand", render: (v, r) => v ?? r.quantity ?? 0 }, { key: "status", label: "Stock status", render: (_, r) => <StatusBadge value={(r.stock ?? r.quantity ?? 0) <= 0 ? "out of stock" : (r.stock ?? r.quantity) <= (r.lowStockLevel ?? r.minStock ?? 5) ? "low stock" : "in stock"}/> }]}/></section>
+      <details className="inventory-disclosure card table-panel">
+        <summary className="inventory-disclosure-summary"><span className="inventory-disclosure-copy"><strong>Recent movements</strong><small>Latest stock changes</small></span><span className="inventory-disclosure-meta">{Math.min(movements.length, 8)} recent</span><ChevronDown size={16} aria-hidden="true"/></summary>
+        <div className="inventory-disclosure-content">
+          <div className="inventory-movements-desktop"><DataTable loading={loading} rows={movements.slice(0, 8)} columns={[{ key: "product", label: "Product", render: (v, r) => val(v, "name") || r.productName || "Product" }, { key: "variantLabel", label: "Variant", render: (v, r) => v || val(r.variant, "label") || "Default" }, { key: "type", label: "Type" }, { key: "quantity", label: "Qty" }, { key: "reason", label: "Reason" }, { key: "createdAt", label: "Date", render: (v) => v ? new Date(v).toLocaleDateString() : "—" }]}/></div>
+          <div className="inventory-movements-mobile">{loading ? <Spinner/> : movements.slice(0, 8).map((movement, index) => <article className="inventory-movement-card" key={`${idOf(movement) || movement.createdAt || index}`}><div><strong>{val(movement.product, "name") || movement.productName || "Product"}</strong><span>{movement.variantLabel || val(movement.variant, "label") || "Default"}</span></div><div className="inventory-movement-meta"><span>{movement.type || "Movement"} · {movement.reason || "—"}</span><strong>{movement.quantity ?? "—"} units</strong><time>{movement.createdAt ? new Date(movement.createdAt).toLocaleDateString() : "—"}</time></div></article>)}</div>
+        </div>
+      </details>
+    </div>
+    <details className="inventory-disclosure inventory-stock-table card table-panel" style={{ marginTop: 18 }}>
+      <summary className="inventory-disclosure-summary"><span className="inventory-disclosure-copy"><strong>Stock by product and variant</strong><small>Review quantities and reorder status</small></span><span className="inventory-disclosure-meta">{visibleProducts.length} records</span><ChevronDown size={16} aria-hidden="true"/></summary>
+      <div className="inventory-disclosure-content">
+        <label className="inventory-stock-filter"><span>Filter stock records</span><select className="select" value={stockFilter} onChange={(e) => { setStockFilter(e.target.value); setStockPageSize(10); }}><option value="">All stock statuses</option><option value="in-stock">Above reorder point</option><option value="low-stock">At or below reorder point</option><option value="out-of-stock">Out of stock</option></select></label>
+        <div className="inventory-stock-desktop-table"><DataTable rows={shownProducts} columns={[{ key: "name", label: "Product", render: (v) => <span className="inventory-product-name" title={v}>{v}</span> }, { key: "variantLabel", label: "Variant", render: (v) => v || "Default" }, { key: "sku", label: "SKU", render: (v, r) => r.variantSku || v }, { key: "brand", label: "Brand" }, { key: "stock", label: "On hand", render: (v, r) => v ?? r.quantity ?? 0 }, { key: "status", label: "Stock status", render: (_, r) => <StatusBadge value={stockStatus(r)}/> }]}/></div>
+        <div className="inventory-stock-mobile-list">{shownProducts.map((product, index) => <article className="inventory-stock-mobile-card" key={`${product.variantId || idOf(product)}-${product.variantSku || product.sku || index}`}><div className="inventory-stock-mobile-heading"><span><strong title={product.name}>{product.name || product.productName || "Product"}</strong><small>{product.variantLabel || "Default"}</small></span><StatusBadge value={stockStatus(product)}/></div><div className="inventory-stock-mobile-meta"><span><small>On hand</small><strong>{stockQuantity(product)}</strong></span><span><small>SKU</small><strong>{product.variantSku || product.sku || "—"}</strong></span><span><small>Brand</small><strong>{product.brand || "—"}</strong></span></div></article>)}</div>
+        {visibleProducts.length > 10 && <div className="inventory-stock-pagination"><span>Showing {shownProducts.length} of {visibleProducts.length}</span><div>{stockPageSize > 10 && <Button type="button" variant="secondary" onClick={() => setStockPageSize(10)}>Show fewer</Button>}{stockPageSize < visibleProducts.length && <Button type="button" variant="secondary" onClick={() => setStockPageSize((count) => Math.min(count + 10, visibleProducts.length))}>Show 10 more</Button>}</div></div>}
+      </div>
+    </details>
   </div>;
 }
 
@@ -1081,6 +1547,26 @@ function OrdersPage({ customer = false }) {
   useEffect(() => { load(); }, [tab, customer, search]);
   async function status(order, value) { try { await api.patch(`/orders/${idOf(order)}/status`, { status: value }); notify(`Order marked ${value}`); load(); } catch (e) { notify(messageOf(e), "error"); } }
   const states = ["all", "pending", "processing", "shipped", "delivered", "cancelled"];
+  const orderNumber = (order) => order.orderNumber || `#${String(idOf(order)).slice(-7)}`;
+  const orderItemSummary = (order) => {
+    const items = order.items || [];
+    const first = items[0];
+    const quantity = (item) => Number(item.quantity ?? 1);
+    return {
+      count: items.reduce((total, item) => total + quantity(item), 0),
+      more: Math.max(items.length - 1, 0),
+      preview: first
+        ? `${first.name || val(first.product, "name") || "Product"}${variantName(first) ? ` · ${variantName(first)}` : ""}${quantity(first) > 1 ? ` × ${quantity(first)}` : ""}`
+        : "No items",
+    };
+  };
+  const paymentStatus = (order) => order.paymentStatus || order.payment?.status || "pending";
+  const orderCustomer = (order) => val(order.customer, "name") || order.customerName || "—";
+  const orderDate = (order) => order.createdAt ? new Date(order.createdAt).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }) : "—";
+  const statusSelect = (order, className = "select") => <select className={className} aria-label={`Update status for order ${orderNumber(order)}`} value={order.status} onClick={(event) => event.stopPropagation()} onChange={(event) => { event.stopPropagation(); status(order, event.target.value); }}>
+    <option value={order.status}>{order.status}</option>
+    {["processing", "shipped", "delivered", "cancelled"].filter((value) => value !== order.status).map((value) => <option value={value} key={value}>{value}</option>)}
+  </select>;
   if (customer) return <>
     <Toast toast={toast} dismiss={dismiss}/>
     <section className="customer-order-history">
@@ -1148,10 +1634,48 @@ function OrdersPage({ customer = false }) {
       </div>
     </section>
   </>;
-  return <><Toast toast={toast} dismiss={dismiss}/><div className="page-heading"><div><h2>{customer ? "Order history" : "Orders"}</h2><div className="muted">{customer ? "View order status, payment, and delivery." : "Manage customer orders."}</div></div>{!customer && <Link to="/admin/orders/new"><Button><Plus size={15}/>Create order</Button></Link>}</div>
+  return <><Toast toast={toast} dismiss={dismiss}/><div className="page-heading"><div><h2>Orders</h2><div className="muted">Manage customer orders.</div></div><Link to="/admin/orders/new"><Button><Plus size={15}/>Create order</Button></Link></div>
     <div className="stat-grid" style={{ gridTemplateColumns: "repeat(3,minmax(0,1fr))" }}><StatCard label="Total orders" value={orders.length}/><StatCard label="Processing" value={orders.filter((o) => ["pending", "processing"].includes(o.status)).length}/><StatCard label="Delivered" value={orders.filter((o) => o.status === "delivered").length}/></div>
-    <section className="card panel table-panel"><div className="tabs">{states.map((s) => <button key={s} onClick={() => setTab(s)} className={`tab ${tab === s ? "active" : ""}`}>{s[0].toUpperCase() + s.slice(1)}</button>)}</div>{!customer && <div className="toolbar"><SearchBox value={search} onChange={setSearch} placeholder="Search order or customer..."/></div>}
-      <DataTable loading={loading} rows={orders} onRowClick={(r) => navigate(`${customer ? "/my-orders" : "/admin/orders"}/${idOf(r)}`)} columns={[{ key: "orderNumber", label: "Order ID", render: (v, r) => v || `#${String(idOf(r)).slice(-7)}` }, { key: "items", label: "Items", render: (_, r) => (r.items || []).map((item) => `${item.name || val(item.product, "name") || "Product"}${variantName(item) ? ` · ${variantName(item)}` : ""}`).join(", ") || "—" }, { key: "customer", label: "Customer", render: (v, r) => val(v, "name") || r.customerName || "—" }, { key: "createdAt", label: "Date", render: (v) => v ? new Date(v).toLocaleDateString() : "—" }, { key: "total", label: "Amount", render: (v, r) => money(v ?? r.totalAmount) }, { key: "paymentStatus", label: "Payment", render: (v, r) => <StatusBadge value={v || r.payment?.status || "pending"}/> }, { key: "status", label: "Status", render: (v) => <StatusBadge value={v}/> }, { key: "actions", label: "", render: (_, r) => !customer ? <select className="select" value={r.status} onClick={(e) => e.stopPropagation()} onChange={(e) => { e.stopPropagation(); status(r, e.target.value); }}><option value={r.status}>{r.status}</option>{["processing", "shipped", "delivered", "cancelled"].filter((s) => s !== r.status).map((s) => <option value={s} key={s}>{s}</option>)}</select> : <span className="muted">Details →</span> }]}/>
+    <section className="card panel table-panel admin-orders-panel"><div className="tabs admin-orders-filters">{states.map((s) => <button key={s} onClick={() => setTab(s)} className={`tab ${tab === s ? "active" : ""}`} aria-pressed={tab === s}>{s[0].toUpperCase() + s.slice(1)}</button>)}</div><div className="toolbar"><SearchBox value={search} onChange={setSearch} placeholder="Search order or customer..."/></div>
+      <div className="admin-orders-desktop-table">
+        <DataTable loading={loading} rows={orders} onRowClick={(r) => navigate(`/admin/orders/${idOf(r)}`)} columns={[
+          { key: "orderNumber", label: "Order ID", render: (_, r) => <Link className="admin-order-number-link" to={`/admin/orders/${idOf(r)}`} onClick={(event) => event.stopPropagation()}>{orderNumber(r)}</Link> },
+          { key: "items", label: "Items", render: (_, r) => {
+            const summary = orderItemSummary(r);
+            return <div className="admin-order-items-summary"><span>{summary.count} {summary.count === 1 ? "item" : "items"}{summary.more > 0 ? ` · +${summary.more} more` : ""}</span><strong title={summary.preview}>{summary.preview}</strong></div>;
+          } },
+          { key: "customer", label: "Customer", render: (v, r) => val(v, "name") || orderCustomer(r) },
+          { key: "createdAt", label: "Date", render: (_, r) => orderDate(r) },
+          { key: "total", label: "Total", render: (v, r) => money(v ?? r.totalAmount) },
+          { key: "paymentStatus", label: "Payment", render: (_, r) => <StatusBadge value={paymentStatus(r)}/> },
+          { key: "status", label: "Status", render: (v) => <StatusBadge value={v}/> },
+          { key: "actions", label: "", render: (_, r) => statusSelect(r) },
+        ]}/>
+      </div>
+      <div className="admin-orders-mobile-list">
+        {loading ? <Spinner/> : orders.length ? orders.map((order) => {
+          const summary = orderItemSummary(order);
+          return <article className="admin-order-mobile-card" key={idOf(order)}>
+            <div className="admin-order-mobile-head">
+              <Link to={`/admin/orders/${idOf(order)}`}>{orderNumber(order)}</Link>
+              <StatusBadge value={order.status}/>
+            </div>
+            <div className="admin-order-mobile-customer-date">
+              <span><small>Customer</small><strong>{orderCustomer(order)}</strong></span>
+              <span><small>Placed</small><time dateTime={order.createdAt || undefined}>{orderDate(order)}</time></span>
+            </div>
+            <div className="admin-order-mobile-items">
+              <div className="admin-order-mobile-item-count"><strong>{summary.count} {summary.count === 1 ? "item" : "items"}</strong>{summary.more > 0 && <span>+{summary.more} more</span>}</div>
+              <p title={summary.preview}>{summary.preview}</p>
+            </div>
+            <div className="admin-order-mobile-total">
+              <span><small>Payment</small><StatusBadge value={paymentStatus(order)}/></span>
+              <span><small>Total</small><strong>{money(order.total ?? order.totalAmount)}</strong></span>
+            </div>
+            <label className="admin-order-mobile-status"><span>Update status</span>{statusSelect(order)}</label>
+          </article>;
+        }) : <EmptyState title="No orders found" text="Try changing the status filter or search."/>}
+      </div>
     </section>
   </>;
 }
@@ -1683,8 +2207,8 @@ function ReportsPage() {
             ? [{ key: "name", label: "Product" }, { key: "variantLabel", label: "Variant", render: (v) => v || "Default" }, { key: "sku", label: "SKU", render: (v, r) => r.variantSku || v }, { key: "brand", label: "Brand" }, { key: "date", label: "Date" }, { key: "quantity", label: "Quantity" }, { key: "totalCost", label: "Total cost", render: (v) => money(v) }]
             : [{ key: "name", label: "Product" }, { key: "variantLabel", label: "Variant", render: (v) => v || "Default" }, { key: "sku", label: "SKU", render: (v, r) => r.variantSku || v }, { key: "brand", label: "Brand" }, { key: "quantitySold", label: "Quantity sold" }, { key: "revenue", label: "Revenue", render: (v) => money(v) }];
   return <><Toast toast={toast} dismiss={dismiss}/><div className="page-heading"><div><h2>Reports</h2><div className="muted">Sales, purchasing, and inventory insights for your store.</div></div><Button variant="secondary" onClick={exportCsv}><Download size={15}/><span>Export {tab === "sales-vs-purchases" ? "comparison" : tab} CSV</span></Button></div><div className="tabs report-tabs">{["sales", "sales-vs-purchases", "purchases", "inventory", "customers", "top-products"].map((t) => <button className={`tab ${tab === t ? "active" : ""}`} onClick={() => setTab(t)} key={t}>{t === "top-products" ? "Top products" : t === "sales-vs-purchases" ? "Sales vs purchases" : t[0].toUpperCase() + t.slice(1)}</button>)}</div><div className="toolbar"><label className="muted">From <input className="select" type="date" value={from} onChange={(e) => setFrom(e.target.value)}/></label><label className="muted">To <input className="select" type="date" value={to} onChange={(e) => setTo(e.target.value)}/></label><select className="select" value={brand} onChange={(e) => setBrand(e.target.value)}><option value="">All brands</option><option>NK Gold</option><option>Action Flame</option></select></div>{loading ? <Spinner/> : <>
-    {tab === "sales" && <><div className="stat-grid"><StatCard label="Revenue" value={money(val(data, "revenue", "totalRevenue"))}/><StatCard label="Orders" value={val(data, "orderCount", "totalOrders") ?? "—"}/><StatCard label="Average order value" value={money(val(data, "averageOrderValue", "avgOrderValue"))}/></div><section className="card panel" style={{ marginBottom: 17 }}><div className="panel-title"><h3>Revenue trend</h3><small>By order date</small></div><div className="chart">{rows.length ? <ResponsiveContainer width="100%" height="100%"><AreaChart data={rows}><CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#eff0f3"/><XAxis dataKey="date" tick={{ fontSize: 10 }} axisLine={false} tickLine={false}/><YAxis tick={{ fontSize: 10 }} axisLine={false} tickLine={false}/><Tooltip formatter={(n) => money(n)}/><Area type="monotone" dataKey="revenue" stroke="#b91c1c" fill="#fbe8e8" strokeWidth={2}/></AreaChart></ResponsiveContainer> : <EmptyState title="No sales in this date range"/>}</div></section></>}
-    {tab === "sales-vs-purchases" && <section className="card panel" style={{ marginBottom: 17 }}><div className="panel-title"><h3>Sales revenue vs purchase cost</h3><small>NPR by day</small></div><div className="chart">{rows.length ? <ResponsiveContainer width="100%" height="100%"><AreaChart data={rows}><CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#eff0f3"/><XAxis dataKey="date" tick={{ fontSize: 10 }} axisLine={false} tickLine={false}/><YAxis tick={{ fontSize: 10 }} axisLine={false} tickLine={false}/><Tooltip formatter={(n) => money(n)}/><Area type="monotone" dataKey="salesRevenue" name="Sales revenue" stroke="#b91c1c" fill="#fbe8e8" strokeWidth={2}/><Area type="monotone" dataKey="purchaseCost" name="Purchase cost" stroke="#405579" fill="#e7ebf3" strokeWidth={2}/></AreaChart></ResponsiveContainer> : <EmptyState title="No sales or purchases in this date range"/>}</div></section>}
+    {tab === "sales" && <div className="stat-grid"><StatCard label="Revenue" value={money(val(data, "revenue", "totalRevenue"))}/><StatCard label="Orders" value={val(data, "orderCount", "totalOrders") ?? "—"}/><StatCard label="Average order value" value={money(val(data, "averageOrderValue", "avgOrderValue"))}/></div>}
+    {["sales", "sales-vs-purchases"].includes(tab) && <section className="card panel" style={{ marginBottom: 17 }}><div className="panel-title"><h3>{tab === "sales" ? "Revenue trend" : "Sales revenue vs purchase cost"}</h3><small>{tab === "sales" ? "By order date" : "NPR by day"}</small></div><div className="chart"><Suspense fallback={<Spinner/>}><ChartVisualizations mode={tab} rows={rows}/></Suspense></div></section>}
     <section className="card table-panel"><DataTable rows={rows} emptyTitle={`No ${tab} data in this date range`} columns={reportColumns}/></section>
     </>}</>;
 }
@@ -1842,15 +2366,12 @@ export default function App() {
   const location = useLocation();
   const verificationAllowed = ["/login", "/register", "/forgot-password", "/admin/login", "/admin/forgot-password", "/verify-phone", "/verify-email", "/privacy-policy", "/terms-and-conditions"].includes(location.pathname);
   const needsEmailVerification = ready && user?.role === "customer" && !user.emailVerified && !verificationAllowed;
-  const needsPhoneVerification = ready && user?.role === "customer" && user.emailVerified && !user.phoneVerified && !verificationAllowed;
   return <>
   <ScrollManager/>
-  <StoreSupportWidget/>
+  {user?.role !== "admin" && !location.pathname.startsWith("/admin") && <StoreSupportWidget/>}
   {needsEmailVerification
     ? <Navigate to="/verify-email" replace state={{ from: location.pathname }} />
-    : needsPhoneVerification
-      ? <Navigate to="/verify-phone" replace state={{ from: location.pathname, phone: user.phone || "" }} />
-      : <Routes>
+    : <Suspense fallback={<Spinner/>}><Routes>
     <Route path="/login" element={<AuthPage/>}/><Route path="/register" element={<AuthPage register/>}/>
     <Route path="/auth/google/callback" element={<GoogleOAuthCallback/>}/>
     <Route path="/forgot-password" element={<ForgotPasswordPage/>}/>
@@ -1890,12 +2411,14 @@ export default function App() {
       <Route path="/admin/orders/new" element={<RouteShell title="Create order"><CreateOrder/></RouteShell>}/>
       <Route path="/admin/orders/:id" element={<RouteShell title="Order details"><OrderDetail/></RouteShell>}/>
       <Route path="/admin/customers" element={<RouteShell title="Customers"><ResourcePage type="customers"/></RouteShell>}/>
+      <Route path="/admin/customers/:id" element={<RouteShell title="Customer profile"><CustomerProfilePage/></RouteShell>}/>
       <Route path="/admin/reports" element={<RouteShell title="Reports"><ReportsPage/></RouteShell>}/>
       <Route path="/admin/feedback" element={<RouteShell title="Feedback"><AdminFeedback/></RouteShell>}/>
+      <Route path="/admin/access" element={<RouteShell title="Administrator access"><AdminAccessPage/></RouteShell>}/>
       <Route path="/admin/store-tools" element={<RouteShell title="Store operations"><AdminStoreTools/></RouteShell>}/>
       <Route path="/admin/settings" element={<RouteShell title="Settings"><SettingsPage/></RouteShell>}/>
     </Route>
     <Route path="*" element={<NotFound/>}/>
-      </Routes>}
+      </Routes></Suspense>}
   </>;
 }

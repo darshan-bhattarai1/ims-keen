@@ -1,5 +1,6 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
+const { put } = require('@vercel/blob');
 const { asyncHandler } = require('./shared');
 
 const imageTypes = [
@@ -24,6 +25,25 @@ exports.uploadImage = asyncHandler(async (req, res) => {
     }
     await handle.close();
     const filename = `${path.parse(req.file.filename).name}${verifiedType.extension}`;
+    if (process.env.VERCEL === '1') {
+      if (!process.env.BLOB_READ_WRITE_TOKEN) {
+        await fs.unlink(req.file.path);
+        return res.status(503).json({ message: 'Image storage is not configured. Configure BLOB_READ_WRITE_TOKEN before uploading images.' });
+      }
+      let blob;
+      try {
+        blob = await put(filename, await fs.readFile(req.file.path), {
+          access: 'public',
+          addRandomSuffix: true,
+          contentType: verifiedType.mime,
+        });
+      } finally {
+        await fs.unlink(req.file.path);
+      }
+      return res.status(201).json({
+        data: { url: blob.url, filename: path.basename(blob.pathname), size: req.file.size },
+      });
+    }
     const destination = path.join(path.dirname(req.file.path), filename);
     await fs.rename(req.file.path, destination);
     res.status(201).json({
