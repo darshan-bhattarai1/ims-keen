@@ -1,9 +1,13 @@
 const jwt = require('jsonwebtoken');
 const bcrypt = require('bcryptjs');
+const mongoose = require('mongoose');
 const passport = require('passport');
 const User = require('../models/User');
+const AdminInvitation = require('../models/AdminInvitation');
 const asyncHandler = require('../utils/asyncHandler');
 const { googleOAuthConfigured } = require('../config/passport');
+const { isSuperAdmin } = require('../utils/adminAuthorization');
+const { completeAdminInvitation, findInvitationByToken } = require('../utils/adminInvitations');
 const {
   verifyFirebasePhoneIdToken,
   verifyFirebaseEmailIdToken,
@@ -56,10 +60,56 @@ exports.logout = asyncHandler(async (_req, res) => {
 });
 
 exports.register = asyncHandler(async (req, res) => {
-  const { name, email, password, phone } = req.body;
+  const { name, email, password, phone, adminInviteToken } = req.body;
   if (!name || !email || !password) return res.status(400).json({ message: 'Name, email and password are required' });
   if (String(password).length < 8) return res.status(400).json({ message: 'Password must be at least 8 characters' });
-  const user = await User.create({ name, email, password, phone, role: 'customer' });
+  const normalizedEmail = String(email).toLowerCase().trim();
+  let invitation = null;
+  if (adminInviteToken) {
+    invitation = await findInvitationByToken(adminInviteToken);
+    if (!invitation) return res.status(410).json({ message: 'This administrator invitation is invalid, expired, or has been revoked. Ask the administrator for a new link.' });
+    if (invitation.email !== normalizedEmail) return res.status(400).json({ message: 'Use the email address this administrator invitation was sent to' });
+    if (invitation.userId) return res.status(409).json({ message: 'This invitation has already been used to create an account. Sign in and verify your email to finish setup.' });
+    if (!String(phone || '').trim()) return res.status(400).json({ message: 'A phone number is required to complete an administrator invitation' });
+  } else {
+    const activeInvitation = await AdminInvitation.exists({
+      email: normalizedEmail,
+      status: 'pending',
+      expiresAt: { $gt: new Date() },
+    });
+    if (activeInvitation) return res.status(409).json({ message: 'Use the administrator invitation link to create this account' });
+  }
+
+  const invitedUserId = invitation ? new mongoose.Types.ObjectId() : null;
+  if (invitation) {
+    const claimed = await AdminInvitation.findOneAndUpdate(
+      { _id: invitation._id, status: 'pending', userId: null, expiresAt: { $gt: new Date() } },
+      { $set: { userId: invitedUserId } },
+      { new: true },
+    );
+    if (!claimed) return res.status(409).json({ message: 'This invitation has already been used or is no longer active' });
+  }
+
+  let user;
+  try {
+    user = await User.create({
+      ...(invitedUserId ? { _id: invitedUserId } : {}),
+      name,
+      email: normalizedEmail,
+      password,
+      phone,
+      role: 'customer',
+    });
+  } catch (error) {
+    if (invitation) {
+      const released = await AdminInvitation.updateOne(
+        { _id: invitation._id, userId: invitedUserId, status: 'pending' },
+        { $set: { userId: null } },
+      );
+      if (released.modifiedCount !== 1) console.error('Unable to release administrator invitation after registration failed:', error);
+    }
+    throw error;
+  }
   res.status(201).json({ data: user, token: issueToken(res, user) });
 });
 
@@ -185,6 +235,7 @@ exports.firebaseLogin = asyncHandler(async (req, res) => {
     if (error.code === 11000) return res.status(401).json({ message: 'Invalid email or password' });
     throw error;
   }
+  user = await completeAdminInvitation(user) || user;
   res.json({ data: user, token: issueToken(res, user) });
 });
 
@@ -202,14 +253,24 @@ function localReturnPath(value) {
   }
 }
 
+function googleLoginPath(role) {
+  return role === 'admin' ? '/admin/login' : '/login';
+}
+
 exports.startGoogleLogin = (req, res, next) => {
-  if (!googleOAuthConfigured()) return res.redirect(303, `${frontendOrigin()}/login?googleError=1`);
+  const role = req.query.role === undefined ? 'customer' : req.query.role;
+  if (role !== 'customer' && role !== 'admin') {
+    return res.status(400).json({ message: 'Choose a valid account type for Google sign-in' });
+  }
+  const signInUrl = `${frontendOrigin()}${googleLoginPath(role)}`;
+  if (!googleOAuthConfigured()) return res.redirect(303, `${signInUrl}?googleError=1`);
   if (req.query.consent !== '1' || req.query.adult !== '1') {
     return res.status(400).json({ message: 'Please accept the store policies and confirm your age before continuing' });
   }
   req.session.regenerate((error) => {
     if (error) return next(error);
-    req.session.googleReturnTo = localReturnPath(req.query.returnTo);
+    req.session.googleRole = role;
+    req.session.googleReturnTo = localReturnPath(req.query.returnTo || (role === 'admin' ? '/admin' : '/shop'));
     req.session.save((saveError) => {
       if (saveError) return next(saveError);
       passport.authenticate('google', { session: false, prompt: 'select_account' })(req, res, next);
@@ -218,14 +279,16 @@ exports.startGoogleLogin = (req, res, next) => {
 };
 
 exports.finishGoogleLogin = (req, res, next) => {
-  if (!req.user || req.user.role !== 'customer' || !req.user.isActive) {
-    return res.redirect(303, `${frontendOrigin()}/login?googleError=1`);
+  const role = req.session?.googleRole;
+  const signInUrl = `${frontendOrigin()}${googleLoginPath(role)}`;
+  if ((role !== 'customer' && role !== 'admin') || !req.user || req.user.role !== role || !req.user.isActive) {
+    return res.redirect(303, `${signInUrl}?googleError=account`);
   }
   req.session.googleUserId = req.user.id;
   req.session.save((error) => {
     if (error) return next(error);
     res.setHeader('Cache-Control', 'no-store');
-    res.redirect(303, `${frontendOrigin()}/auth/google/callback`);
+    res.redirect(303, `${frontendOrigin()}/auth/google/callback?role=${role}`);
   });
 };
 
@@ -235,8 +298,11 @@ exports.exchangeGoogleLogin = asyncHandler(async (req, res, next) => {
     return res.status(403).json({ message: 'Google sign-in exchange origin is not allowed' });
   }
   const userId = req.session?.googleUserId;
+  const role = req.session?.googleRole;
   const returnTo = localReturnPath(req.session?.googleReturnTo);
-  if (!userId) return res.status(401).json({ message: 'Google sign-in session has expired; please try again' });
+  if (!userId || (role !== 'customer' && role !== 'admin')) {
+    return res.status(401).json({ message: 'Google sign-in session has expired; please try again' });
+  }
   const user = await User.findById(userId);
   req.session.destroy((error) => {
     if (error) return next(error);
@@ -246,7 +312,7 @@ exports.exchangeGoogleLogin = asyncHandler(async (req, res, next) => {
       secure: process.env.NODE_ENV === 'production',
       sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax',
     });
-    if (!user || !user.isActive || user.role !== 'customer') {
+    if (!user || !user.isActive || user.role !== role) {
       return res.status(401).json({ message: 'This account cannot sign in using Google' });
     }
     res.setHeader('Cache-Control', 'no-store');
@@ -326,7 +392,8 @@ exports.verifyEmail = asyncHandler(async (req, res) => {
     if (error.code === 11000) return res.status(409).json({ message: 'This Firebase identity is already linked to another account' });
     throw error;
   }
-  res.json({ data: req.user, token: issueToken(res, req.user) });
+  const user = await completeAdminInvitation(req.user) || req.user;
+  res.json({ data: user, token: issueToken(res, user) });
 });
 
 exports.me = asyncHandler(async (req, res) => res.json({ data: req.user }));
@@ -350,6 +417,9 @@ exports.updateMe = asyncHandler(async (req, res) => {
   if (req.body.email !== undefined) {
     const nextEmail = String(req.body.email).toLowerCase().trim();
     if (nextEmail !== req.user.email) {
+      if (req.user.role === 'admin' && typeof req.user.isSuperAdmin !== 'boolean' && isSuperAdmin(req.user)) {
+        req.user.isSuperAdmin = true;
+      }
       req.user.email = nextEmail;
       req.user.emailVerified = false;
       req.user.emailVerifiedAt = null;

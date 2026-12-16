@@ -47,6 +47,14 @@ let storeConfigurationRequest;
 const storefrontDataCache = new Map();
 const wishlistRequests = new Map();
 const storefrontCacheTtl = 20_000;
+const storefrontRequestTimeoutMs = 15_000;
+
+function StoreRetryState({ title, onRetry }) {
+  return <section className="store-request-error" role="alert">
+    <div><strong>{title}</strong><p>Check your connection and try again.</p></div>
+    <Button type="button" variant="secondary" onClick={onRetry}>Try again</Button>
+  </section>;
+}
 
 function getCachedStorefrontData(key) {
   const cached = storefrontDataCache.get(key);
@@ -74,7 +82,7 @@ function fetchCachedStorefrontData(key, load, ttl = storefrontCacheTtl) {
 }
 
 function fetchStoreCategories() {
-  return fetchCachedStorefrontData("public:categories", () => api.get("/public/categories").then(({ data }) => data.data || []));
+  return fetchCachedStorefrontData("public:categories", () => api.get("/public/categories", { timeout: storefrontRequestTimeoutMs }).then(({ data }) => data.data || []));
 }
 
 function storeProductsCacheKey(endpoint, query) {
@@ -87,13 +95,13 @@ function storeProductsCacheKey(endpoint, query) {
 }
 
 function fetchStoreProducts(endpoint, query) {
-  return fetchCachedStorefrontData(storeProductsCacheKey(endpoint, query), () => api.get(endpoint, { params: query })
+  return fetchCachedStorefrontData(storeProductsCacheKey(endpoint, query), () => api.get(endpoint, { params: query, timeout: storefrontRequestTimeoutMs })
     .then(({ data }) => (data.data || []).filter(isStorefrontProduct)));
 }
 
 function fetchStoreConfiguration() {
   if (!storeConfigurationRequest) {
-    storeConfigurationRequest = api.get("/public/currency")
+    storeConfigurationRequest = api.get("/public/currency", { timeout: storefrontRequestTimeoutMs })
       .then(({ data }) => data)
       .finally(() => { storeConfigurationRequest = null; });
   }
@@ -104,7 +112,7 @@ function fetchStoreHomeData() {
   return fetchCachedStorefrontData("store:home", () => Promise.all([
     fetchStoreProducts("/public/products", { limit: 100, sort: "newest" }),
     fetchStoreCategories(),
-    api.get("/public/campaigns").then(({ data }) => data.data || []),
+    api.get("/public/campaigns", { timeout: storefrontRequestTimeoutMs }).then(({ data }) => data.data || []),
     fetchStoreProducts("/public/top-sales", { limit: 100 }),
   ]));
 }
@@ -539,8 +547,12 @@ export function StoreSupportWidget() {
       frame = window.requestAnimationFrame(() => {
         const launcher = document.querySelector(".store-support-launcher");
         if (!launcher) return;
+        if (window.matchMedia("(max-width: 680px)").matches) {
+          setSupportLauncherTop(null);
+          return;
+        }
         const maximumTop = getMaximumLauncherTop(launcher);
-        setSupportLauncherTop((current) => current === null ? current : Math.min(current, maximumTop));
+        setSupportLauncherTop((current) => current === null ? maximumTop : Math.min(current, maximumTop));
       });
     };
     clampLauncherPosition();
@@ -708,21 +720,29 @@ export function StoreHome() {
   const [data, setData] = useState(() => cachedHomeData ? storeHomeViewData(cachedHomeData) : null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(cachedHomeData === undefined);
+  const [retryCount, setRetryCount] = useState(0);
   useEffect(() => {
     let active = true;
+    setError("");
+    if (!data) setLoading(true);
     fetchStoreHomeData().then((homeData) => {
       if (!active) return;
       setData(storeHomeViewData(homeData));
-    }).catch((reason) => { if (active) setError(messageOf(reason)); })
+    }).catch((reason) => {
+      if (!active) return;
+      setError("We couldn't load the store right now.");
+      console.error("Unable to load storefront home data:", reason);
+    })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, []);
+  }, [retryCount]);
   const featured = data?.products?.[0];
   const sponsoredProducts = advertisements.filter(isStorefrontProduct).slice(0, 4);
   const visibleSponsoredAds = sponsoredAds.filter((ad) => ad.imageUrl).slice(0, 8);
-  if (loading) return <Spinner label="Loading the store..."/>;
-  if (error) return <section className="store-section"><EmptyState title="Storefront is unavailable" text={error}/></section>;
+  if (loading && !data) return <Spinner label="Loading the store..."/>;
+  if (error && !data) return <StoreRetryState title={error} onRetry={() => setRetryCount((count) => count + 1)}/>;
   return <div className="store-home-page">
+    {error && <StoreRetryState title={error} onRetry={() => setRetryCount((count) => count + 1)}/>}
     <section className="store-hero">
       <div className="store-hero-copy"><span className="store-eyebrow">GOOD TO COOK, EVERY DAY</span><h1>Make every meal feel like home.</h1><p>Explore thoughtfully selected cookware and kitchen essentials from NK Gold and Action Flame, with convenient delivery across Pokhara.</p><div className="store-hero-actions"><Link to="/products" className="store-primary-link">Shop kitchen essentials <ArrowRight size={17}/></Link><Link to="/categories" className="store-hero-secondary-link">Explore categories</Link></div><div className="store-proof"><span><b>2</b> trusted brands</span><span><b>Pokhara</b> local delivery</span><span><b>NPR</b> clear prices</span></div></div>
       <div className="store-hero-art"><img src={kitchenShowcase} alt="Illustration of a cooking pot, pan and saucepan"/><div className="store-hero-float"><small>FEATURED THIS WEEK</small><b>{featured?.name || "Kitchenware for your home"}</b>{featured && <span>{formatPrice(featured.sellingPrice, currency, rates)}</span>}</div></div>
@@ -755,15 +775,25 @@ export function StoreCategories() {
   const [categories, setCategories] = useState(cachedCategories || []);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(cachedCategories === undefined);
+  const [retryCount, setRetryCount] = useState(0);
   useEffect(() => {
+    let active = true;
+    setError("");
+    if (!categories.length) setLoading(true);
     fetchStoreCategories()
-      .then(setCategories)
-      .catch((reason) => setError(messageOf(reason)))
-      .finally(() => setLoading(false));
-  }, []);
-  if (loading) return <Spinner label="Loading categories..."/>;
-  if (error) return <section className="store-category-directory"><EmptyState title="Categories are unavailable" text={error}/></section>;
+      .then((items) => { if (active) setCategories(items); })
+      .catch((reason) => {
+        if (!active) return;
+        setError("Categories couldn't be loaded.");
+        console.error("Unable to load storefront categories:", reason);
+      })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [retryCount]);
+  if (loading && !categories.length) return <Spinner label="Loading categories..."/>;
+  if (error && !categories.length) return <StoreRetryState title={error} onRetry={() => setRetryCount((count) => count + 1)}/>;
   return <div className="store-category-directory">
+    {error && <StoreRetryState title={error} onRetry={() => setRetryCount((count) => count + 1)}/>}
     <div className="store-breadcrumb"><Link to="/home">For You</Link><span>/</span><b>Categories</b></div>
     <header className="store-category-directory-hero">
       <div><span className="store-eyebrow">SHOP BY CATEGORY</span><h1>Find the right kitchen essentials.</h1><p>Choose a category to see only the products in that collection.</p></div>
@@ -860,6 +890,7 @@ export function StoreCatalog() {
   const [categories, setCategories] = useState(cachedCategories || []);
   const [loading, setLoading] = useState(cachedProducts === undefined);
   const [error, setError] = useState("");
+  const [retryCount, setRetryCount] = useState(0);
   const [activeAdvertisement, setActiveAdvertisement] = useState(0);
   const advertisementListRef = useRef(null);
   const selectedCategoryName = categories.find((item) => item.slug === category)?.name || "All categories";
@@ -872,21 +903,25 @@ export function StoreCatalog() {
     fetchStoreProducts(endpoint, query).then((items) => {
       if (active) setProducts(items);
     }).catch((reason) => {
-      if (active) setError(messageOf(reason));
+      if (!active) return;
+      setError("Products couldn't be loaded.");
+      console.error("Unable to load storefront products:", reason);
     }).finally(() => {
       if (active) setLoading(false);
     });
     return () => { active = false; };
-  }, [productsCacheKey]);
+  }, [productsCacheKey, retryCount]);
   useEffect(() => {
     let active = true;
     fetchStoreCategories().then((items) => {
       if (active) setCategories(items);
     }).catch((reason) => {
-      if (active) setError(messageOf(reason));
+      if (!active) return;
+      setError("Categories couldn't be loaded.");
+      console.error("Unable to load storefront categories for filters:", reason);
     });
     return () => { active = false; };
-  }, []);
+  }, [retryCount]);
   useEffect(() => {
     setActiveAdvertisement(0);
     advertisementListRef.current?.scrollTo({ left: 0 });
@@ -940,6 +975,23 @@ export function StoreCatalog() {
     setActiveAdvertisement(next);
   }
   const brandOptions = ["NK Gold", "Action Flame"];
+  const renderProducts = (items) => <div className="store-products-grid">{items.map((product) => <ProductCard key={product.id} product={product} currency={currency} rates={rates}/>)}</div>;
+  const featuredProducts = advertisements.length > 0 && !category && <section className="store-catalog-ad-panel" aria-label="Featured products">
+    {advertisements.length > 1 && <div className="store-catalog-ad-controls">
+      <span>{activeAdvertisement + 1} / {advertisements.length}</span>
+      <button type="button" aria-label="Previous featured product" onClick={() => moveAdvertisement(-1)}><ChevronLeft size={16}/></button>
+      <button type="button" aria-label="Next featured product" onClick={() => moveAdvertisement(1)}><ChevronRight size={16}/></button>
+    </div>}
+    <div className="store-catalog-ad-list" ref={advertisementListRef} onScroll={(event) => {
+      const list = event.currentTarget;
+      if (list.clientWidth) setActiveAdvertisement(Math.round(list.scrollLeft / list.clientWidth));
+    }} aria-label="Featured product advertisements">
+      {advertisements.map((advertisement) => <Link key={advertisement.id} to={`/products/${advertisement.id}`} className="store-catalog-ad" aria-label={`Featured product: ${advertisement.name}`}>
+        {imageOf(advertisement) ? <img src={imageOf(advertisement)} alt={advertisement.name}/> : <span className="store-catalog-ad-placeholder"><Store size={32}/></span>}
+        <span className="store-catalog-ad-copy"><small>FEATURED PRODUCT</small><b>{advertisement.name}</b><span>{advertisement.brand}</span><strong>{formatPrice(advertisement.sellingPrice, currency, rates)}</strong></span>
+      </Link>)}
+    </div>
+  </section>;
   return <div className="store-catalog-page">
     <div className="store-breadcrumb"><Link to="/home">For You</Link><span>/</span><b>{heading}</b></div>
     <section className="store-catalog-top">
@@ -969,26 +1021,15 @@ export function StoreCatalog() {
             </details>
           </div>
         </div>
-      {advertisements.length > 0 && !category && <section className="store-catalog-ad-panel" aria-label="Featured products">
-        {advertisements.length > 1 && <div className="store-catalog-ad-controls">
-            <span>{activeAdvertisement + 1} / {advertisements.length}</span>
-            <button type="button" aria-label="Previous featured product" onClick={() => moveAdvertisement(-1)}><ChevronLeft size={16}/></button>
-            <button type="button" aria-label="Next featured product" onClick={() => moveAdvertisement(1)}><ChevronRight size={16}/></button>
-        </div>}
-        <div className="store-catalog-ad-list" ref={advertisementListRef} onScroll={(event) => {
-          const list = event.currentTarget;
-          if (list.clientWidth) setActiveAdvertisement(Math.round(list.scrollLeft / list.clientWidth));
-        }} aria-label="Featured product advertisements">
-          {advertisements.map((advertisement) => <Link key={advertisement.id} to={`/products/${advertisement.id}`} className="store-catalog-ad" aria-label={`Featured product: ${advertisement.name}`}>
-            {imageOf(advertisement) ? <img src={imageOf(advertisement)} alt={advertisement.name}/> : <span className="store-catalog-ad-placeholder"><Store size={32}/></span>}
-            <span className="store-catalog-ad-copy"><small>FEATURED PRODUCT</small><b>{advertisement.name}</b><span>{advertisement.brand}</span><strong>{formatPrice(advertisement.sellingPrice, currency, rates)}</strong></span>
-          </Link>)}
-        </div>
-      </section>}
     </section>
     <section className="store-catalog-results">
       <div className="store-filter-bar"><span>{loading ? "Loading products..." : `${products.length} products`}</span></div>
-      {error ? <EmptyState title="Products could not be loaded" text={error}/> : loading ? <Spinner/> : products.length ? <div className="store-products-grid">{products.map((product) => <ProductCard key={product.id} product={product} currency={currency} rates={rates}/>)}</div> : <EmptyState title="No products found" text="Try changing your search or filters."/>}
+      {error && <StoreRetryState title={error} onRetry={() => setRetryCount((count) => count + 1)}/>}
+      {loading ? <Spinner/> : products.length ? <>
+        {renderProducts(products.slice(0, 4))}
+        {featuredProducts}
+        {products.length > 4 && renderProducts(products.slice(4))}
+      </> : error ? null : <EmptyState title="No products found" text="Try changing your search or filters."/>}
     </section>
   </div>;
 }

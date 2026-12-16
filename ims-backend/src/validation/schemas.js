@@ -49,9 +49,24 @@ const authRegister = z.object({
   email,
   password,
   phone: text(30).min(7).optional(),
-}).strict();
+  adminInviteToken: z.string().regex(/^[A-Za-z0-9_-]{40,50}$/).optional(),
+}).strict().superRefine((value, context) => {
+  if (value.adminInviteToken && !value.phone) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['phone'], message: 'A phone number is required to complete an administrator invitation' });
+  }
+});
 const adminAccessRequestCreate = z.object({
   reason: text(1000).min(10),
+}).strict();
+const adminInvitationCreate = z.object({
+  email,
+  accessLevel: z.enum(['admin', 'superAdmin']).default('admin'),
+}).strict();
+const adminInvitationLookup = z.object({
+  token: z.string().regex(/^[A-Za-z0-9_-]{40,50}$/),
+}).strict();
+const adminAccessLevelUpdate = z.object({
+  accessLevel: z.enum(['admin', 'superAdmin']),
 }).strict();
 const adminAccessReview = z.object({
   action: z.enum(['approve', 'reject']),
@@ -245,6 +260,13 @@ const feedbackUpdate = z.object({
   comment: optionalText(2000),
   status: z.enum(['pending', 'published', 'rejected', 'visible', 'hidden']).optional(),
 }).refine((value) => Object.keys(value).length > 0, 'At least one feedback field is required');
+const legalDocument = z.object({
+  intro: text(1000).min(1),
+  sections: z.array(z.object({
+    heading: text(120).min(1),
+    body: text(6000).min(1),
+  }).strict()).min(1).max(30),
+}).strict();
 const settingsUpdate = z.object({
   companyName: text(160).min(1).optional(),
   phone: optionalText(30),
@@ -279,6 +301,10 @@ const settingsUpdate = z.object({
       }
     }, 'Destination must be a site path or an HTTPS URL'),
   }).strict()).max(8).optional(),
+  legalDocuments: z.object({
+    privacyPolicy: legalDocument.optional(),
+    termsAndConditions: legalDocument.optional(),
+  }).strict().refine((documents) => Object.keys(documents).length > 0, 'At least one legal document is required').optional(),
 });
 
 const currencyPreference = z.object({ currencyPreference: z.enum(['NPR', 'INR', 'USD']) }).strict();
@@ -354,6 +380,9 @@ const orderTracking = z.object({
 module.exports = {
   authRegister,
   adminAccessRequestCreate,
+  adminInvitationCreate,
+  adminInvitationLookup,
+  adminAccessLevelUpdate,
   adminAccessReview,
   authLogin,
   authPhoneCheck,

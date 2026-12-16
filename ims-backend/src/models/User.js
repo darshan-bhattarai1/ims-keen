@@ -42,6 +42,7 @@ const userSchema = new mongoose.Schema({
   passwordChangedAt: { type: Date, default: null },
   tokenVersion: { type: Number, default: 0 },
   role: { type: String, enum: ['admin', 'customer'], default: 'customer', index: true },
+  isSuperAdmin: { type: Boolean },
   phone: { type: String, trim: true, maxlength: 30, default: '' },
   phoneVerified: { type: Boolean, default: false },
   phoneVerifiedAt: { type: Date, default: null },

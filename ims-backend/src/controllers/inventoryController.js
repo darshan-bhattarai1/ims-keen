@@ -65,21 +65,28 @@ exports.adjustStock = asyncHandler(async (req, res) => {
     });
   } catch (error) {
     if (variant) {
-      await Product.updateOne({ _id: updated.id, 'variants._id': variantId, 'variants.stock': newStock }, { $set: { 'variants.$.stock': previousStock } });
+      await Product.updateOne(
+        { _id: updated.id, variants: { $elemMatch: { _id: variantId, stock: newStock } } },
+        { $set: { 'variants.$.stock': previousStock } },
+      );
     } else await Product.updateOne({ _id: updated.id, stock: newStock }, { $set: { stock: previousStock } });
     throw error;
   }
   const lowStockLevel = variant ? variant.lowStockLevel : updated.minStock;
   if (previousStock > lowStockLevel && newStock <= lowStockLevel) {
-    const settings = await Settings.findOne({ key: 'store' }).select('notifications.lowStock');
-    if (settings?.notifications?.lowStock) {
-      const administrators = await User.find({ role: 'admin', isActive: true }).select('_id');
-      if (administrators.length) await Notification.insertMany(administrators.map((administrator) => ({
-        user: administrator.id,
-        type: 'system',
-        message: `${updated.name}${variant ? ` (${variant.label})` : ''} is at or below its reorder threshold`,
-        resourceId: updated.id,
-      })));
+    try {
+      const settings = await Settings.findOne({ key: 'store' }).select('notifications.lowStock');
+      if (settings?.notifications?.lowStock) {
+        const administrators = await User.find({ role: 'admin', isActive: true }).select('_id');
+        if (administrators.length) await Notification.insertMany(administrators.map((administrator) => ({
+          user: administrator.id,
+          type: 'system',
+          message: `${updated.name}${variant ? ` (${variant.label})` : ''} is at or below its reorder threshold`,
+          resourceId: updated.id,
+        })));
+      }
+    } catch (error) {
+      console.error('Stock was adjusted, but low-stock notifications could not be sent:', error);
     }
   }
   res.status(201).json({ data: { product: updated, movement } });

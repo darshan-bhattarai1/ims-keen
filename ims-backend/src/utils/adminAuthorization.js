@@ -5,8 +5,9 @@ function superAdminEmail() {
 }
 
 function isSuperAdmin(user) {
-  return user?.role === 'admin'
-    && Boolean(superAdminEmail())
+  if (user?.role !== 'admin') return false;
+  if (typeof user.isSuperAdmin === 'boolean') return user.isSuperAdmin;
+  return Boolean(superAdminEmail())
     && String(user.email || '').trim().toLowerCase() === superAdminEmail();
 }
 

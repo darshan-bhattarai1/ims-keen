@@ -3,7 +3,7 @@ import { Link, Navigate, Outlet, Route, Routes, useLocation, useNavigate, useNav
 import {
   Activity, AlertTriangle, ArrowLeft, ArrowRight, ArrowUpRight, BarChart3, Boxes, Check, ChevronDown, ChevronLeft, ChevronRight, CircleDollarSign,
   ClipboardList, CreditCard, Download, Flame, GitCompareArrows, LayoutDashboard, LogOut,
-  Eye, EyeOff, MapPin, Menu, Package, Plus, Printer, Search, Settings, ShieldCheck, ShoppingBag, ShoppingCart, Star, Truck, Users, X
+  Eye, EyeOff, MapPin, Menu, Package, Plus, Printer, Search, Settings, ShieldCheck, ShoppingBag, ShoppingCart, Star, Truck, UserRound, Users, X
 } from "lucide-react";
 import api, { apiOrigin, messageOf } from "./api";
 import { useAuth } from "./auth";
@@ -12,13 +12,14 @@ import { StoreAbout, StoreCatalog, StoreCampaigns, StoreCategories, StoreHome, S
 import { getDistricts, getLocalLevelTypeById, getLocalLevels, getProvinces } from "@itzsa/nepal-geo-data";
 const ChartVisualizations = lazy(() => import("./ChartVisualizations"));
 const AdminAccessPage = lazy(() => import("./AdminAccessPage"));
+const AdminProfilePage = lazy(() => import("./AdminProfilePage"));
 const CustomerAccount = lazy(() => import("./CustomerAccount"));
 const AdminStoreTools = lazy(() => import("./AdminStoreTools"));
 import MessageImage from "./MessageImage";
 import MessageProductCard from "./MessageProductCard";
 import PhoneVerificationPage from "./PhoneVerification";
 import EmailVerificationPage from "./EmailVerification";
-import { PrivacyPolicyPage, TermsAndConditionsPage } from "./LegalPages";
+import { PrivacyPolicyPage, TermsAndConditionsPage, normalizeLegalDocuments } from "./LegalPages";
 import ProgressSteps from "./ProgressSteps";
 import {
   firebaseEmailErrorMessage, sendFirebaseEmailVerification, sendFirebasePasswordResetEmail,
@@ -35,7 +36,7 @@ import {
 const ADMIN_LINKS = [
   ["Overview", [["Dashboard", "/admin", LayoutDashboard], ["Products", "/admin/products", Package], ["Categories", "/admin/categories", Boxes], ["Inventory", "/admin/inventory", Activity], ["Orders", "/admin/orders", ClipboardList]]],
   ["Management", [["Customers", "/admin/customers", Users], ["Reports", "/admin/reports", BarChart3], ["Feedback", "/admin/feedback", Star]]],
-  ["System", [["Store operations", "/admin/store-tools", Settings], ["Settings", "/admin/settings", Settings]]]
+  ["System", [["Store operations", "/admin/store-tools", Settings], ["Settings", "/admin/settings", Settings], ["My profile", "/admin/profile", UserRound]]]
 ];
 const CUSTOMER_LINKS = [["Shop", [["Products", "/shop", ShoppingBag], ["Cart", "/cart", ShoppingCart], ["Order history", "/my-orders", ClipboardList]]]];
 const NEPAL_PROVINCES = getProvinces().map(({ id, nameEn }) => ({
@@ -144,6 +145,15 @@ function ScrollManager() {
     window.history.scrollRestoration = "manual";
     positions.current.set(currentKey.current, window.scrollY);
     currentKey.current = location.key;
+    if (location.hash) {
+      const anchor = document.getElementById(decodeURIComponent(location.hash.slice(1)));
+      if (anchor) {
+        const marginTop = Number.parseFloat(window.getComputedStyle(anchor).scrollMarginTop) || 0;
+        const anchorPosition = Math.max(0, window.scrollY + anchor.getBoundingClientRect().top - marginTop);
+        return scrollToPosition(anchorPosition);
+      }
+    }
+
     const target = navigationType === "POP" ? positions.current.get(location.key) || 0 : 0;
     if (!target) {
       return scrollToPosition(0);
@@ -201,6 +211,13 @@ function RatingValue({ value }) {
 
 function StockAlertItem({ product }) {
   const sku = product.variantSku || product.sku;
+  const productId = idOf(product) || product.productId;
+  const variantId = product.variantId || idOf(product.variant);
+  const restockParams = new URLSearchParams();
+  if (productId) restockParams.set("productId", String(productId));
+  if (variantId) restockParams.set("variantId", String(variantId));
+  const restockQuery = restockParams.toString();
+  const restockHref = `/admin/inventory${restockQuery ? `?${restockQuery}` : ""}#inventory-stock-update`;
   const parsedStock = Number(product.stock ?? 0);
   const stock = Number.isFinite(parsedStock) ? parsedStock : 0;
   const availableStock = Math.max(stock, 0);
@@ -215,6 +232,7 @@ function StockAlertItem({ product }) {
     <div className="stock-alert-product">
       <strong title={product.name}>{product.name || "Unnamed product"}</strong>
       <span>{product.variantLabel || "Default item"}{sku ? ` · SKU ${sku}` : ""}</span>
+      <Link className="stock-alert-restock" to={restockHref}>Restock this item</Link>
     </div>
     <div className="stock-alert-level">
       <div className="stock-alert-meter" role="meter" aria-valuenow={Math.round(stockRatio)} aria-valuemin={0} aria-valuemax={100} aria-label="Stock level relative to reorder point" aria-valuetext={`${availableStock} ${stockUnit}; reorder at ${reorderPoint} ${reorderUnit}`}>
@@ -379,7 +397,7 @@ function Shell({ title, children }) {
         <div className="topbar-right">
           {isAdmin(user) && <SearchBox value={query} onChange={(v) => setQuery(v)} onKeyDown={(e) => { if (e.key === "Enter" && query.trim()) navigate(`/admin/products?search=${encodeURIComponent(query.trim())}`); }} placeholder="Search products..." />}
           {isAdmin(user)
-            ? <div className="user-chip admin-user-chip"><div className="avatar">{(user?.name || "A").slice(0, 1).toUpperCase()}</div><span className="admin-user-meta"><strong>{user?.name || "Store admin"}</strong><small>Administrator</small></span></div>
+            ? <Link to="/admin/profile" className="user-chip admin-user-chip" aria-label="Open my administrator profile" style={{ textDecoration: "none" }}><div className="avatar">{(user?.name || "A").slice(0, 1).toUpperCase()}</div><span className="admin-user-meta"><strong>{user?.name || "Store admin"}</strong><small>{user?.isSuperAdmin ? "Super administrator" : "Administrator"}</small></span></Link>
             : <><div className="user-chip"><div className="avatar">{(user?.name || "N").slice(0, 1).toUpperCase()}</div><span className="user-text">{user?.name || user?.email || user?.role}</span><ChevronDown size={14} color="#9aa1ad" /></div><Button variant="secondary" className="topbar-logout" aria-label="Log out" onClick={signOut}><LogOut size={15}/><span>Log out</span></Button></>}
         </div>
       </header>
@@ -402,14 +420,27 @@ function RequiredConsentCheckbox({ id, checked, onChange, label, children }) {
   </div>;
 }
 
+function GoogleMark() {
+  return <svg className="auth-google-mark" viewBox="0 0 48 48" aria-hidden="true">
+    <path fill="#4285F4" d="M43.6 24.5c0-1.4-.1-2.8-.4-4.1H24v7.8h11c-.5 2.5-2 4.7-4.2 6.1v5h6.8c4-3.7 6-9.2 6-14.8z"/>
+    <path fill="#34A853" d="M24 44c5.4 0 10-1.8 13.3-4.7l-6.8-5.3c-1.8 1.2-4 1.9-6.5 1.9-5 0-9.2-3.4-10.7-8H6.3v5.5C9.6 39.9 16.3 44 24 44z"/>
+    <path fill="#FBBC05" d="M13.3 27.9a12 12 0 0 1 0-7.7v-5.5H6.3a20 20 0 0 0 0 18.7z"/>
+    <path fill="#EA4335" d="M24 12.2c2.9 0 5.4 1 7.4 3l5.5-5.5C33.5 6.2 29.2 4 24 4 16.3 4 9.6 8.1 6.3 14.7l7 5.5c1.6-4.6 5.8-8 10.7-8z"/>
+  </svg>;
+}
+
 function AuthPage({ register = false, adminOnly = false }) {
   const { login, register: signUp, loginWithFirebaseEmail, loginWithFirebasePhone, verifyEmail, logout } = useAuth();
   const role = adminOnly ? "admin" : "customer";
   const [adminMethod, setAdminMethod] = useState("email");
   const [form, setForm] = useState({});
+  const [adminInviteEmail, setAdminInviteEmail] = useState("");
+  const [adminInviteLoading, setAdminInviteLoading] = useState(false);
+  const [adminInviteError, setAdminInviteError] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [acceptedLegal, setAcceptedLegal] = useState(false);
   const [confirmedAdult, setConfirmedAdult] = useState(false);
+  const [googleConsentPrompt, setGoogleConsentPrompt] = useState(false);
   const [requestAdminAccess, setRequestAdminAccess] = useState(false);
   const [adminAccessReason, setAdminAccessReason] = useState("");
   const [registeredUser, setRegisteredUser] = useState(null);
@@ -423,11 +454,39 @@ function AuthPage({ register = false, adminOnly = false }) {
   const [error, setError] = useState("");
   const navigate = useNavigate();
   const location = useLocation();
+  const adminInviteToken = register ? new URLSearchParams(location.hash.slice(1)).get("adminInvite") : null;
   const phoneVerifierRef = useRef(null);
   const phoneAuthRef = useRef(null);
   const phoneRecaptchaRef = useRef(null);
-  const googleConsentComplete = acceptedLegal && confirmedAdult;
+  const googleConsentComplete = !register || (acceptedLegal && confirmedAdult);
   const put = (key, value) => setForm((current) => ({ ...current, [key]: value }));
+
+  useEffect(() => {
+    if (!adminInviteToken) {
+      setAdminInviteEmail("");
+      setAdminInviteError("");
+      setAdminInviteLoading(false);
+      return undefined;
+    }
+    let active = true;
+    setAdminInviteEmail("");
+    setAdminInviteError("");
+    setAdminInviteLoading(true);
+    api.post("/auth/admin-invitations/lookup", { token: adminInviteToken })
+      .then(({ data }) => {
+        if (!active) return;
+        const email = data?.data?.email || "";
+        setAdminInviteEmail(email);
+        setForm((current) => ({ ...current, email }));
+      })
+      .catch((error) => {
+        if (active) setAdminInviteError(messageOf(error));
+      })
+      .finally(() => {
+        if (active) setAdminInviteLoading(false);
+      });
+    return () => { active = false; };
+  }, [adminInviteToken]);
 
   useEffect(() => {
     if (phoneResendCooldown === 0) return undefined;
@@ -439,11 +498,13 @@ function AuthPage({ register = false, adminOnly = false }) {
   useEffect(() => {
     const googleError = new URLSearchParams(location.search).get("googleError");
     if (googleError === "account") {
-      setError("This Google account can't sign in as a customer. Use an active customer account or sign in at /admin/login.");
+      setError(adminOnly
+        ? "This Google account is not linked to an active administrator account. Use an active administrator account or ask the super administrator for access."
+        : "This Google account can't sign in as a customer. If it is an administrator account, choose Administrator sign in.");
     } else if (googleError === "1") {
       setError("Google sign-in could not be completed. Please try again.");
     }
-  }, [location.search]);
+  }, [adminOnly, location.search]);
   function clearPhoneRecaptcha() {
     phoneVerifierRef.current?.clear();
     phoneVerifierRef.current = null;
@@ -460,19 +521,35 @@ function AuthPage({ register = false, adminOnly = false }) {
     }
     navigate(fallback, { replace: true });
   }
-  function startGoogleAuth() {
-    if (!acceptedLegal || !confirmedAdult) {
-      setError("Please accept the store policies and confirm that you are at least 18 before continuing with Google.");
-      return;
-    }
+  function continueWithGoogle() {
     setGoogleBusy(true);
+    setGoogleConsentPrompt(false);
     setError("");
     const params = new URLSearchParams({
       consent: "1",
       adult: "1",
-      returnTo: location.state?.from || roleHome("customer"),
+      role,
+      returnTo: location.state?.from || roleHome(role),
     });
     window.location.assign(`/api/auth/google?${params}`);
+  }
+  function startGoogleAuth() {
+    if (register && (!acceptedLegal || !confirmedAdult)) {
+      setGoogleConsentPrompt(true);
+      const missingConsentId = !acceptedLegal
+        ? "signup-legal-consent"
+        : "signup-age-confirmation";
+      window.requestAnimationFrame(() => {
+        const consent = document.getElementById(missingConsentId);
+        consent?.scrollIntoView({
+          behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth",
+          block: "center",
+        });
+        consent?.focus({ preventScroll: true });
+      });
+      return;
+    }
+    continueWithGoogle();
   }
 
   async function sendAdminPhoneCode(event) {
@@ -558,6 +635,18 @@ function AuthPage({ register = false, adminOnly = false }) {
       setError("Enter your full name.");
       return;
     }
+    if (adminInviteToken && String(form.phone || "").trim().length < 7) {
+      setError("Enter a phone number with at least 7 characters to complete the administrator invitation.");
+      return;
+    }
+    if (register && requestAdminAccess && String(form.phone || "").trim().length < 7) {
+      setError("Enter a phone number with at least 7 characters to request administrator access.");
+      return;
+    }
+    if (adminInviteToken && (!adminInviteEmail || adminInviteError || adminInviteLoading)) {
+      setError(adminInviteError || "The administrator invitation is not ready yet. Please wait or request a new link.");
+      return;
+    }
     if (register && (!acceptedLegal || !confirmedAdult)) {
       setError("Please accept the store policies and confirm that you are at least 18 before creating an account.");
       return;
@@ -576,7 +665,7 @@ function AuthPage({ register = false, adminOnly = false }) {
       let firebaseUser;
       let firebaseCreated = false;
       if (register) {
-        current = registeredUser || await signUp(form);
+        current = registeredUser || await signUp({ ...form, ...(adminInviteToken ? { adminInviteToken } : {}) });
         if (!registeredUser) setRegisteredUser(current);
         if (requestAdminAccess) {
           try {
@@ -625,26 +714,34 @@ function AuthPage({ register = false, adminOnly = false }) {
       else navigate("/login", { replace: true });
     } catch (e) { setError(messageOf(e)); } finally { setBusy(false); }
   }
-  const legalConsents = <div className="auth-legal-consents">
+  const legalConsents = <div className={`auth-legal-consents${googleConsentPrompt && !googleConsentComplete ? " is-google-prompted" : ""}`}>
     <RequiredConsentCheckbox
-      id={register ? "signup-legal-consent" : "google-legal-consent"}
+      id="signup-legal-consent"
       checked={acceptedLegal}
-      onChange={setAcceptedLegal}
+      onChange={(checked) => {
+        setAcceptedLegal(checked);
+        if (checked && confirmedAdult && googleConsentPrompt) continueWithGoogle();
+        else if (checked && confirmedAdult) setGoogleConsentPrompt(false);
+      }}
       label="Agree to the Terms and Conditions and acknowledge the Privacy Policy"
     >
-      {register ? <>
-        I agree to the <Link to="/terms-and-conditions" target="_blank" rel="noopener noreferrer">Terms and Conditions</Link> and acknowledge the <Link to="/privacy-policy" target="_blank" rel="noopener noreferrer">Privacy Policy</Link>. This applies to email and Google sign-up.
+      {requestAdminAccess ? <>
+        By creating this account and requesting administrator access, I agree to the <Link to="/terms-and-conditions" target="_blank" rel="noopener noreferrer">Terms and Conditions</Link> and acknowledge the <Link to="/privacy-policy" target="_blank" rel="noopener noreferrer">Privacy Policy</Link>.
       </> : <>
-        By continuing with Google, I agree to the <Link to="/terms-and-conditions" target="_blank" rel="noopener noreferrer">Terms and Conditions</Link> and acknowledge the <Link to="/privacy-policy" target="_blank" rel="noopener noreferrer">Privacy Policy</Link>. This applies if this Google sign-in creates a new account.
+        Before signing up with email or Google, I agree to the <Link to="/terms-and-conditions" target="_blank" rel="noopener noreferrer">Terms and Conditions</Link> and acknowledge the <Link to="/privacy-policy" target="_blank" rel="noopener noreferrer">Privacy Policy</Link>.
       </>}
     </RequiredConsentCheckbox>
     <RequiredConsentCheckbox
-      id={register ? "signup-age-confirmation" : "google-age-confirmation"}
+      id="signup-age-confirmation"
       checked={confirmedAdult}
-      onChange={setConfirmedAdult}
+      onChange={(checked) => {
+        setConfirmedAdult(checked);
+        if (checked && acceptedLegal && googleConsentPrompt) continueWithGoogle();
+        else if (checked && acceptedLegal) setGoogleConsentPrompt(false);
+      }}
       label="Confirm that I am at least 18 years old"
     >
-      I confirm that I am at least 18 years old.{!register && " This applies if this Google sign-in creates a new account."}
+      I confirm that I am at least 18 years old.
     </RequiredConsentCheckbox>
   </div>;
   return <div className={`auth-page${adminOnly ? " auth-page-admin" : ""}`}>
@@ -662,10 +759,37 @@ function AuthPage({ register = false, adminOnly = false }) {
         {register && <ProgressSteps currentStep={1} />}
         <div className="auth-card-intro">
           <span className="auth-card-mark" aria-hidden="true">NK</span>
-          <h1>{register ? "Create your account" : adminOnly ? "Administrator sign in" : "Welcome back"}</h1>
-          <p>{register ? "Join NK Gupta Stores to shop kitchen essentials and manage your orders." : adminOnly ? "Sign in to the NK Gupta Stores administration workspace." : "Sign in to your NK Gupta Stores customer account."}</p>
+          <h1 key={register && !adminInviteToken ? (requestAdminAccess ? "admin-request" : "customer-signup") : "auth-intro"}>{register ? adminInviteToken ? "Complete your administrator invitation" : requestAdminAccess ? "Request administrator access" : "Create your account" : adminOnly ? "Administrator sign in" : "Welcome back"}</h1>
+          <p key={register && !adminInviteToken ? (requestAdminAccess ? "admin-request-description" : "customer-signup-description") : "auth-description"}>{register ? adminInviteToken ? "Confirm your details and verify the invited email to activate administrator access." : requestAdminAccess ? "Create your account and tell us why you need store access. A super administrator must approve your request." : "Welcome to NK Gupta Stores. Create an account to explore our kitchenware collection and enjoy easier shopping." : adminOnly ? "Sign in to the NK Gupta Stores administration workspace." : "Sign in to your NK Gupta Stores customer account."}</p>
         </div>
         <div className="auth-card-body">
+          {register && adminInviteToken && <p className={adminInviteError ? "auth-error" : "auth-phone-notice"} role={adminInviteError ? "alert" : "status"}>
+            {adminInviteError || (adminInviteLoading ? "Checking invitation..." : `Invitation for ${adminInviteEmail}. Your name and phone are required; access activates after email verification.`)}
+          </p>}
+          {!register && <nav className="auth-role-switch" aria-label="Sign in as">
+            <Link to="/login" aria-current={adminOnly ? undefined : "page"}>Customer</Link>
+            <Link to="/admin/login" aria-current={adminOnly ? "page" : undefined}>Administrator</Link>
+          </nav>}
+          {register && !adminInviteToken && <div className="auth-role-switch" role="group" aria-label="Sign up as">
+            <button type="button" aria-pressed={!requestAdminAccess} onClick={() => { setRequestAdminAccess(false); setAdminAccessReason(""); }}>Customer</button>
+            <button type="button" aria-pressed={requestAdminAccess} onClick={() => setRequestAdminAccess(true)}>Administrator</button>
+          </div>}
+          {(!register || (!adminInviteToken && !requestAdminAccess)) && <>
+            <div className="auth-google-gate auth-google-primary-gate">
+              <button
+                type="button"
+                className="auth-google-action"
+                disabled={googleBusy}
+                aria-describedby={register && !googleConsentComplete ? "signup-google-consent-note" : undefined}
+                onClick={startGoogleAuth}
+                aria-busy={googleBusy}
+              ><GoogleMark/>{googleBusy ? "Connecting to Google..." : "Continue with Google"}</button>
+            </div>
+            {register && !googleConsentComplete && <p id="signup-google-consent-note" className="auth-google-note auth-google-entry-note" role="status">
+              Tap Continue with Google. If you still need to accept the terms or confirm your age, we'll take you to those steps.
+            </p>}
+            <div className="auth-divider auth-google-entry-divider"><span>{register ? "or sign up with email" : "or sign in with email"}</span></div>
+          </>}
           {adminOnly && <div className="tabs auth-method-tabs" role="group" aria-label="Administrator sign-in method">
             <button type="button" className={`tab${adminMethod === "email" ? " active" : ""}`} aria-pressed={adminMethod === "email"} onClick={() => { clearPhoneRecaptcha(); setPhoneConfirmation(null); setAdminMethod("email"); setError(""); setPhoneNotice(""); }}>Email</button>
             <button type="button" className={`tab${adminMethod === "phone" ? " active" : ""}`} aria-pressed={adminMethod === "phone"} onClick={() => { clearPhoneRecaptcha(); setPhoneConfirmation(null); setAdminMethod("phone"); setError(""); setPhoneNotice(""); }}>Phone number</button>
@@ -701,45 +825,36 @@ function AuthPage({ register = false, adminOnly = false }) {
           </> : <form id={register ? "signup-form" : undefined} className="auth-form" noValidate onSubmit={submit}>
             <div className="auth-fields-grid">
               {register && <label className="field"><span>Full name</span><input required autoComplete="name" value={form.name || ""} onChange={(e) => put("name", e.target.value)} placeholder="Your full name" minLength={2} disabled={Boolean(registeredUser)} /></label>}
-              <label className={`field${register ? "" : " auth-field-full"}`}><span>Email address</span><input required type="email" autoComplete="email" value={form.email || ""} onChange={(e) => { put("email", e.target.value); setError(""); }} placeholder="you@example.com" disabled={Boolean(registeredUser)} /></label>
+              {register && adminInviteToken && <label className="field"><span>Phone number</span><input required type="tel" autoComplete="tel" value={form.phone || ""} onChange={(e) => put("phone", e.target.value)} placeholder="9800000000" minLength={7} disabled={Boolean(registeredUser)} /></label>}
+              <label className={`field${register ? "" : " auth-field-full"}`}><span>Email address</span><input required type="email" autoComplete="email" value={form.email || ""} onChange={(e) => { put("email", e.target.value); setError(""); }} placeholder="you@example.com" readOnly={Boolean(adminInviteEmail)} disabled={Boolean(registeredUser)} /></label>
               <label className={`field${register ? "" : " auth-field-full"}`}><span>Password</span><input required type="password" autoComplete={register ? "new-password" : "current-password"} minLength={8} value={form.password || ""} onChange={(e) => put("password", e.target.value)} placeholder="At least 8 characters" disabled={Boolean(registeredUser)} /></label>
               {register && <label className="field"><span>Confirm password</span><input required type="password" autoComplete="new-password" minLength={8} value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} placeholder="Re-enter your password" disabled={Boolean(registeredUser)} /></label>}
             </div>
             {error && <div className="auth-error" role="alert">{error}</div>}
             {!register && <div className="auth-forgot-link"><Link to={adminOnly ? "/admin/forgot-password" : "/forgot-password"}>Forgot password?</Link></div>}
             {register && <>
-              <fieldset className="auth-admin-access-request">
-                <legend>Administrator access (optional)</legend>
-                <label className="auth-admin-access-option"><input type="checkbox" checked={requestAdminAccess} onChange={(event) => setRequestAdminAccess(event.target.checked)} /><span>Request administrator access</span></label>
-                <p>A super administrator reviews requests. You will remain a customer until approved.</p>
-                {requestAdminAccess && <label className="field"><span>Why do you need administrator access?</span><textarea rows={3} maxLength={1000} value={adminAccessReason} onChange={(event) => setAdminAccessReason(event.target.value)} placeholder="Describe the store responsibilities you need access for." required /></label>}
-              </fieldset>
+              {!adminInviteToken && <div className={`auth-admin-access-slot${requestAdminAccess ? " is-open" : ""}`} aria-hidden={!requestAdminAccess}>
+                <section className="auth-admin-access-request" role="group" aria-labelledby="admin-access-request-title">
+                  <div className="auth-admin-access-heading"><ShieldCheck size={16} aria-hidden="true"/><h2 id="admin-access-request-title">Administrator access request</h2></div>
+                  <p>A super administrator must approve your request before administrator tools are enabled.</p>
+                  <div className="auth-admin-access-fields">
+                    <label className="field"><span>Phone number</span><input required={requestAdminAccess} type="tel" autoComplete="tel" value={form.phone || ""} onChange={(event) => put("phone", event.target.value)} placeholder="9800000000" minLength={7} maxLength={30} disabled={!requestAdminAccess || Boolean(registeredUser)} /></label>
+                    <label className="field"><span>Reason for your request</span><textarea rows={3} maxLength={1000} value={adminAccessReason} onChange={(event) => setAdminAccessReason(event.target.value)} placeholder="For example, managing products, inventory or orders." required={requestAdminAccess} disabled={!requestAdminAccess} /></label>
+                  </div>
+                </section>
+              </div>}
+              {googleConsentPrompt && !googleConsentComplete && <p className="auth-google-consent-prompt" role="alert">To continue with Google, check both boxes below.</p>}
               {legalConsents}
-              {!googleConsentComplete && <p id="signup-consent-required" className="auth-google-note" role="status">Complete the required confirmations before creating an account or continuing with Google.</p>}
+              {!googleConsentComplete && <p id="signup-consent-required" className="auth-google-note" role="status">{requestAdminAccess ? "Complete the required confirmations before creating your account and submitting the administrator request." : "Complete the required confirmations before creating an account or continuing with Google."}</p>}
             </>}
             <Button
               type="submit"
-              disabled={busy || googleBusy}
+              disabled={busy || googleBusy || adminInviteLoading || Boolean(adminInviteError)}
               className="auth-submit"
               aria-describedby={register && !googleConsentComplete ? "signup-consent-required" : undefined}
-            >{busy ? "Please wait..." : register ? "Create account" : "Sign in"}</Button>
+            >{busy ? "Please wait..." : register ? adminInviteToken ? "Create administrator account" : requestAdminAccess ? "Create account and request access" : "Create account" : "Sign in"}</Button>
           </form>}
           {!register && new URLSearchParams(location.search).get("passwordReset") === "1" && <p className="auth-reset-notice" role="status">Your password was reset. Sign in with your new password.</p>}
-          {!adminOnly && <>
-            <div className="auth-divider"><span>or continue with</span></div>
-            {!register && legalConsents}
-            {!register && !googleConsentComplete && <p id="google-consent-required" className="auth-google-note" role="status">To continue with Google, please complete the required confirmations above.</p>}
-            <div className="auth-google-gate">
-              <button
-                type="button"
-                className={`auth-google-disabled${googleBusy ? " is-busy" : ""}`}
-                disabled={googleBusy || !googleConsentComplete}
-                aria-describedby={!register && !googleConsentComplete ? "google-consent-required" : undefined}
-                onClick={startGoogleAuth}
-                aria-busy={googleBusy}
-              >{googleBusy ? "Connecting to Google..." : "Continue with Google"}</button>
-            </div>
-          </>}
           {!adminOnly && <p className="auth-card-footer">{register ? "Already have an account?" : "Don't have an account yet?"} <Link to={register ? "/login" : "/register"}>{register ? "Sign in" : "Create account"}</Link></p>}
           {!register && !adminOnly && <p className="auth-card-footer">Administrator? <Link to="/admin/login">Sign in here</Link></p>}
           {adminOnly && <p className="auth-card-footer">Need administrator access? <Link to="/register">Create an account and request it</Link></p>}
@@ -752,11 +867,13 @@ function AuthPage({ register = false, adminOnly = false }) {
 function GoogleOAuthCallback() {
   const { completeGoogleLogin } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
   const started = useRef(false);
 
   useEffect(() => {
     if (started.current) return;
     started.current = true;
+    const role = new URLSearchParams(location.search).get("role");
     completeGoogleLogin().then(({ user, returnTo }) => {
       const destination = returnTo || roleHome(user.role);
       if (user.role === "customer" && !user.emailVerified) {
@@ -764,8 +881,8 @@ function GoogleOAuthCallback() {
       } else {
         navigate(destination, { replace: true });
       }
-    }).catch(() => navigate("/login?googleError=1", { replace: true }));
-  }, [completeGoogleLogin, navigate]);
+    }).catch(() => navigate(role === "admin" ? "/admin/login?googleError=1" : "/login?googleError=1", { replace: true }));
+  }, [completeGoogleLogin, location.search, navigate]);
 
   return <main className="auth-page"><section className="auth-card" role="status"><Spinner/><p>Finishing Google sign-in...</p></section></main>;
 }
@@ -888,11 +1005,11 @@ function AdminDashboard() {
           : <p className="stock-alert-help">No products are currently at or below their reorder point.</p>}
       </div>
     </section>
+    <div className="grid-2"><section className="card table-panel"><div className="panel panel-title" style={{ marginBottom: 0 }}><h3>Recent orders</h3><Link to="/admin/orders" className="muted" style={{ textDecoration: "none" }}>View all →</Link></div><DataTable columns={[{ key: "orderNumber", label: "Order", render: (value, row) => { const orderId = idOf(row); const number = value || (orderId ? `#${String(orderId).slice(-7)}` : "—"); return orderId ? <Link className="admin-order-number-link" to={`/admin/orders/${orderId}`}>{number}</Link> : number; } }, { key: "customer", label: "Customer", render: (v, row) => val(v, "name") || row.customerName || "—" }, { key: "total", label: "Amount", render: (v, row) => money(v ?? row.totalAmount) }, { key: "status", label: "Status", render: (v) => <StatusBadge value={v}/> }]} rows={orders.slice(0, 5)} /></section>
+      <section className="card table-panel"><div className="panel panel-title" style={{ marginBottom: 0 }}><h3>Recent feedback</h3><Link to="/admin/feedback" className="muted" style={{ textDecoration: "none" }}>View all →</Link></div><DataTable columns={[{ key: "user", label: "Customer", render: (v, row) => val(v, "name") || row.customerName || "Customer" }, { key: "rating", label: "Rating", render: (v) => <RatingValue value={v}/> }, { key: "comment", label: "Feedback", render: (v) => <span style={{ whiteSpace: "normal" }}>{v || "—"}</span> }]} rows={feedback.slice(0, 5)} /></section></div>
     <Suspense fallback={<div className="grid-2"><section className="card panel"><Spinner/></section><section className="card panel"><Spinner/></section></div>}>
       <ChartVisualizations mode="dashboard" sales={sales} stock={stock}/>
     </Suspense>
-    <div className="grid-2"><section className="card table-panel"><div className="panel panel-title" style={{ marginBottom: 0 }}><h3>Recent orders</h3><Link to="/admin/orders" className="muted" style={{ textDecoration: "none" }}>View all →</Link></div><DataTable columns={[{ key: "orderNumber", label: "Order" }, { key: "customer", label: "Customer", render: (v, row) => val(v, "name") || row.customerName || "—" }, { key: "total", label: "Amount", render: (v, row) => money(v ?? row.totalAmount) }, { key: "status", label: "Status", render: (v) => <StatusBadge value={v}/> }]} rows={orders.slice(0, 5)} /></section>
-      <section className="card table-panel"><div className="panel panel-title" style={{ marginBottom: 0 }}><h3>Recent feedback</h3><Link to="/admin/feedback" className="muted" style={{ textDecoration: "none" }}>View all →</Link></div><DataTable columns={[{ key: "user", label: "Customer", render: (v, row) => val(v, "name") || row.customerName || "Customer" }, { key: "rating", label: "Rating", render: (v) => <RatingValue value={v}/> }, { key: "comment", label: "Feedback", render: (v) => <span style={{ whiteSpace: "normal" }}>{v || "—"}</span> }]} rows={feedback.slice(0, 5)} /></section></div>
   </div>;
 }
 const RESOURCE_CONFIG = {
@@ -1503,9 +1620,17 @@ function ProductEditor() {
 }
 
 function InventoryPage() {
-  const [summary, setSummary] = useState({}); const [movements, setMovements] = useState([]); const [products, setProducts] = useState([]); const [stockFilter, setStockFilter] = useState(""); const [stockPageSize, setStockPageSize] = useState(10); const [loading, setLoading] = useState(true); const [form, setForm] = useState({ productId: "", variantId: "", type: "purchase", quantity: 1, reason: "restock", unitCost: "" }); const [busy, setBusy] = useState(false); const { toast, notify, dismiss } = useToast();
+  const location = useLocation();
+  const query = new URLSearchParams(location.search);
+  const requestedProductId = query.get("productId") || "";
+  const requestedVariantId = query.get("variantId") || "";
+  const [summary, setSummary] = useState({}); const [movements, setMovements] = useState([]); const [products, setProducts] = useState([]); const [stockFilter, setStockFilter] = useState(""); const [stockPageSize, setStockPageSize] = useState(10); const [loading, setLoading] = useState(true); const [form, setForm] = useState(() => ({ productId: requestedProductId, variantId: requestedVariantId, type: "purchase", quantity: 1, reason: "restock", unitCost: "" })); const [busy, setBusy] = useState(false); const { toast, notify, dismiss } = useToast();
   const load = () => Promise.all([api.get("/inventory"), api.get("/inventory/movements", { params: { limit: 50 } }), api.get("/products", { params: { limit: 100 } })]).then(([a, b, c]) => { setSummary(a.data?.summary || a.data?.data?.summary || a.data); setMovements(unwrap(b)); setProducts(unwrap(c)); }).catch((e) => notify(messageOf(e), "error")).finally(() => setLoading(false));
   useEffect(() => { load(); }, []);
+  useEffect(() => {
+    if (!requestedProductId) return;
+    setForm((current) => ({ ...current, productId: requestedProductId, variantId: requestedVariantId, type: "purchase", reason: "restock" }));
+  }, [requestedProductId, requestedVariantId]);
   async function update(e) { e.preventDefault(); setBusy(true); const payload = { ...form, quantity: Number(form.quantity) }; if (!payload.variantId) delete payload.variantId; if (form.type === "purchase" && form.unitCost !== "") payload.unitCost = Number(form.unitCost); else delete payload.unitCost; try { await api.post("/inventory/update-stock", payload); notify("Stock updated and movement recorded"); setForm({ ...form, quantity: 1, unitCost: "" }); load(); } catch (e) { notify(messageOf(e), "error"); } finally { setBusy(false); } }
   const selectedProduct = products.find((product) => String(idOf(product)) === String(form.productId));
   const selectedVariants = selectedProduct?.variants || [];
@@ -2215,10 +2340,14 @@ function ReportsPage() {
 
 function SettingsPage() {
   const [form, setForm] = useState({ companyName: "NK Gupta Stores", address: "Pokhara, Nepal", phone: "+977", currency: "NPR", brands: "NK Gold, Action Flame", businessHours: "Sunday-Friday, 09:00-18:00", advertisedProducts: [], sponsoredAds: [], notifications: { lowStock: true, newOrders: true, payments: true } });
+  const [legalDocuments, setLegalDocuments] = useState(() => normalizeLegalDocuments());
+  const [settingsTab, setSettingsTab] = useState("store");
+  const [legalDocumentTab, setLegalDocumentTab] = useState("privacyPolicy");
   const [products, setProducts] = useState([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [legalBusy, setLegalBusy] = useState(false);
   const [sponsoredUploadIndex, setSponsoredUploadIndex] = useState(null);
   const { toast, notify, dismiss } = useToast();
   async function load() {
@@ -2240,6 +2369,7 @@ function SettingsPage() {
         sponsoredAds: Array.isArray(settings.sponsoredAds) ? settings.sponsoredAds : [],
         advertisedProduct: null,
       }));
+      setLegalDocuments(normalizeLegalDocuments(settings.legalDocuments));
       setProducts((productResult.data?.data || []).filter((product) => product.isActive !== false));
     } catch (error) {
       const message = messageOf(error);
@@ -2316,12 +2446,45 @@ function SettingsPage() {
       notify("Settings saved");
     } catch (e) { notify(messageOf(e), "error"); } finally { setBusy(false); }
   }
+  function updateLegalDocument(documentKey, patch) {
+    setLegalDocuments((current) => ({
+      ...current,
+      [documentKey]: { ...current[documentKey], ...patch },
+    }));
+  }
+  function updateLegalSection(documentKey, sectionIndex, patch) {
+    setLegalDocuments((current) => ({
+      ...current,
+      [documentKey]: {
+        ...current[documentKey],
+        sections: current[documentKey].sections.map((section, index) => index === sectionIndex ? { ...section, ...patch } : section),
+      },
+    }));
+  }
+  async function saveLegalDocuments(event) {
+    event.preventDefault();
+    setLegalBusy(true);
+    try {
+      await api.put("/settings", { legalDocuments });
+      notify("Legal documents saved");
+    } catch (error) {
+      notify(messageOf(error), "error");
+    } finally {
+      setLegalBusy(false);
+    }
+  }
   if (loading) return <><Toast toast={toast} dismiss={dismiss}/><Spinner label="Loading settings..."/></>;
   if (loadError) return <><Toast toast={toast} dismiss={dismiss}/><section className="card panel"><EmptyState title="Settings could not be loaded" text={loadError}/><Button onClick={load}>Try again</Button></section></>;
+  const activeLegalDocument = legalDocuments[legalDocumentTab];
+  const activeLegalDocumentLabel = legalDocumentTab === "privacyPolicy" ? "Privacy Policy" : "Terms and Conditions";
   return <>
     <Toast toast={toast} dismiss={dismiss}/>
-    <div className="page-heading"><div><h2>Store settings</h2><div className="muted">Company details, opening hours and operational notifications.</div></div></div>
-    <section className="card panel" style={{ maxWidth: 760 }}>
+    <div className="page-heading"><div><h2>Store settings</h2><div className="muted">Manage store details, operations, and customer-facing legal pages.</div></div></div>
+    <div className="tabs" role="tablist" aria-label="Settings sections">
+      <button type="button" className={`tab${settingsTab === "store" ? " active" : ""}`} onClick={() => setSettingsTab("store")} role="tab" aria-selected={settingsTab === "store"}>Store settings</button>
+      <button type="button" className={`tab${settingsTab === "legal" ? " active" : ""}`} onClick={() => setSettingsTab("legal")} role="tab" aria-selected={settingsTab === "legal"}>Legal pages</button>
+    </div>
+    {settingsTab === "store" && <section className="card panel" style={{ maxWidth: 760 }}>
       <form onSubmit={save}>
         <div className="form-grid">{[["companyName", "Company name"], ["phone", "Phone number"], ["address", "Address"], ["brands", "Brands"], ["businessHours", "Business hours"]].map(([key, label]) => <label className="field" key={key}><span>{label}</span><input required value={form[key] || ""} onChange={(e) => setForm({ ...form, [key]: e.target.value })}/></label>)}<label className="field"><span>Base currency</span><input value="NPR" readOnly aria-readonly="true"/></label>{form.currencyRates && <><label className="field"><span>Display rate: 1 NPR to INR</span><input required type="number" min="0.0001" max="1000" step="0.0001" value={form.currencyRates.INR ?? ""} onChange={(e) => setForm({ ...form, currencyRates: { ...form.currencyRates, INR: e.target.value } })}/></label><label className="field"><span>Display rate: 1 NPR to USD</span><input required type="number" min="0.0001" max="1000" step="0.0001" value={form.currencyRates.USD ?? ""} onChange={(e) => setForm({ ...form, currencyRates: { ...form.currencyRates, USD: e.target.value } })}/></label></>}</div>
         <fieldset className="storefront-advertisement-settings">
@@ -2355,11 +2518,68 @@ function SettingsPage() {
         <fieldset className="notification-options"><legend>Notification preferences</legend>{[["lowStock", "Reorder threshold alerts"], ["newOrders", "New customer orders"], ["payments", "Payment updates"]].map(([key, label]) => <label key={key}><input type="checkbox" checked={Boolean(form.notifications?.[key])} onChange={(e) => setForm({ ...form, notifications: { ...form.notifications, [key]: e.target.checked } })}/>{label}</label>)}</fieldset>
         <Button disabled={busy || sponsoredUploadIndex !== null || form.sponsoredAds.some((ad) => !ad.title.trim() || !ad.imageUrl)}>{busy ? "Saving..." : "Save settings"}</Button>
       </form>
-    </section>
+    </section>}
+    {settingsTab === "legal" && <>
+      <div className="tabs" role="tablist" aria-label="Legal documents">
+        <button type="button" className={`tab${legalDocumentTab === "privacyPolicy" ? " active" : ""}`} onClick={() => setLegalDocumentTab("privacyPolicy")} role="tab" aria-selected={legalDocumentTab === "privacyPolicy"}>Privacy Policy</button>
+        <button type="button" className={`tab${legalDocumentTab === "termsAndConditions" ? " active" : ""}`} onClick={() => setLegalDocumentTab("termsAndConditions")} role="tab" aria-selected={legalDocumentTab === "termsAndConditions"}>Terms and Conditions</button>
+      </div>
+      <section className="card panel legal-document-editor">
+        <form onSubmit={saveLegalDocuments}>
+          <p className="muted">Edit the text customers see on the public {activeLegalDocumentLabel} page. Separate paragraphs with a blank line; HTML is displayed as plain text.</p>
+          <label className="field"><span>Introduction</span><textarea required maxLength={1000} rows={3} value={activeLegalDocument.intro} onChange={(event) => updateLegalDocument(legalDocumentTab, { intro: event.target.value })}/></label>
+          <div className="legal-document-sections">
+            {activeLegalDocument.sections.map((section, index) => <fieldset className="legal-document-section" key={`${legalDocumentTab}-${index}`}>
+              <legend>Section {index + 1}</legend>
+              <label className="field"><span>Heading</span><input required maxLength={120} value={section.heading} onChange={(event) => updateLegalSection(legalDocumentTab, index, { heading: event.target.value })}/></label>
+              <label className="field"><span>Text</span><textarea required maxLength={6000} rows={5} value={section.body} onChange={(event) => updateLegalSection(legalDocumentTab, index, { body: event.target.value })}/></label>
+              <Button type="button" variant="ghost" disabled={activeLegalDocument.sections.length <= 1} onClick={() => updateLegalDocument(legalDocumentTab, { sections: activeLegalDocument.sections.filter((_, sectionIndex) => sectionIndex !== index) })}>Remove section</Button>
+            </fieldset>)}
+          </div>
+          <div className="legal-document-actions">
+            <Button type="button" variant="secondary" disabled={activeLegalDocument.sections.length >= 30} onClick={() => updateLegalDocument(legalDocumentTab, { sections: [...activeLegalDocument.sections, { heading: "", body: "" }] })}>Add section</Button>
+            <Button disabled={legalBusy}>{legalBusy ? "Saving..." : `Save ${activeLegalDocumentLabel}`}</Button>
+          </div>
+        </form>
+      </section>
+    </>}
   </>;
 }
 
 function RouteShell({ title, children }) { return <Shell title={title}>{children}</Shell>; }
+
+function CookieConsent() {
+  const [consent, setConsent] = useState(() => {
+    const preference = document.cookie.split("; ").find((cookie) => cookie.startsWith("ims-cookie-consent="));
+    const value = preference?.split("=")[1];
+    return value === "accepted" || value === "rejected" ? value : null;
+  });
+
+  useEffect(() => {
+    const showPreferences = () => setConsent(null);
+    window.addEventListener("ims:show-cookie-preferences", showPreferences);
+    return () => window.removeEventListener("ims:show-cookie-preferences", showPreferences);
+  }, []);
+
+  function choose(value) {
+    const secure = window.location.protocol === "https:" ? "; Secure" : "";
+    document.cookie = `ims-cookie-consent=${value}; Max-Age=15552000; Path=/; SameSite=Lax${secure}`;
+    setConsent(value);
+  }
+
+  if (consent) return null;
+
+  return <section className="cookie-consent" aria-label="Cookie preferences" aria-live="polite">
+    <div className="cookie-consent-copy">
+      <strong>Cookie preferences</strong>
+      <p>Essential cookies support sign-in. We also use browser storage for shopping features. Optional analytics and advertising cookies are not currently used. Accept or reject to save your preference. <Link to="/privacy-policy">Learn more</Link>.</p>
+    </div>
+    <div className="cookie-consent-actions">
+      <button type="button" className="cookie-consent-reject" onClick={() => choose("rejected")}>Reject</button>
+      <button type="button" className="cookie-consent-accept" onClick={() => choose("accepted")}>Accept</button>
+    </div>
+  </section>;
+}
 
 export default function App() {
   const { user, ready } = useAuth();
@@ -2367,6 +2587,7 @@ export default function App() {
   const verificationAllowed = ["/login", "/register", "/forgot-password", "/admin/login", "/admin/forgot-password", "/verify-phone", "/verify-email", "/privacy-policy", "/terms-and-conditions"].includes(location.pathname);
   const needsEmailVerification = ready && user?.role === "customer" && !user.emailVerified && !verificationAllowed;
   return <>
+  <CookieConsent/>
   <ScrollManager/>
   {user?.role !== "admin" && !location.pathname.startsWith("/admin") && <StoreSupportWidget/>}
   {needsEmailVerification
@@ -2415,6 +2636,7 @@ export default function App() {
       <Route path="/admin/reports" element={<RouteShell title="Reports"><ReportsPage/></RouteShell>}/>
       <Route path="/admin/feedback" element={<RouteShell title="Feedback"><AdminFeedback/></RouteShell>}/>
       <Route path="/admin/access" element={<RouteShell title="Administrator access"><AdminAccessPage/></RouteShell>}/>
+      <Route path="/admin/profile" element={<RouteShell title="My profile"><AdminProfilePage/></RouteShell>}/>
       <Route path="/admin/store-tools" element={<RouteShell title="Store operations"><AdminStoreTools/></RouteShell>}/>
       <Route path="/admin/settings" element={<RouteShell title="Settings"><SettingsPage/></RouteShell>}/>
     </Route>

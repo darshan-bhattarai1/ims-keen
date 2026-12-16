@@ -12,6 +12,9 @@ const jwt = require('jsonwebtoken');
 const { getDemoPassword, seedAdmin } = require('../src/seed');
 const User = require('../src/models/User');
 const { escapeCsvCell } = require('../src/controllers/reportsController');
+const testAdminInvitationLifecycle = require('./adminInvitationLifecycle');
+const testInventoryReliability = require('./inventoryRollback');
+const testGoogleAdminAccess = require('./googleAdminAccess');
 const { errorHandler } = require('../src/middleware/errors');
 const { protect, requireSuperAdmin, requireVerifiedCustomer } = require('../src/middleware/auth');
 const { isSuperAdmin } = require('../src/utils/adminAuthorization');
@@ -728,7 +731,9 @@ async function testGoogleOAuthStart() {
   });
   try {
     const invalidConsent = await fetch(`${server.base}/auth/google?consent=0&adult=1`, { redirect: 'manual' });
-    assert.equal(invalidConsent.status, 400, 'Google auth must enforce the customer consent gates server-side');
+    assert.equal(invalidConsent.status, 400, 'Google auth must enforce the consent gates server-side');
+    const invalidRole = await fetch(`${server.base}/auth/google?consent=1&adult=1&role=owner`, { redirect: 'manual' });
+    assert.equal(invalidRole.status, 400, 'Google auth must reject unsupported account roles');
     const response = await fetch(
       `${server.base}/auth/google?consent=1&adult=1&returnTo=%2Fcart`,
       { redirect: 'manual' },
@@ -748,6 +753,19 @@ async function testGoogleOAuthStart() {
     );
     assert.equal(invalidState.status, 302, 'Passport must reject callbacks without the matching session-bound state');
     assert.equal(invalidState.headers.get('location'), 'http://localhost:5180/login?googleError=1');
+    const adminResponse = await fetch(
+      `${server.base}/auth/google?consent=1&adult=1&role=admin&returnTo=%2Fadmin`,
+      { redirect: 'manual' },
+    );
+    assert.equal(adminResponse.status, 302, 'Google auth must start for administrator accounts');
+    const adminCookie = adminResponse.headers.get('set-cookie')?.match(/ims\.oauth\.sid=[^;]+/)?.[0];
+    assert.ok(adminCookie, 'Administrator Google sign-in must establish an OAuth session');
+    const invalidAdminState = await fetch(
+      `${server.base}/auth/google/callback?code=not-a-real-code&state=invalid`,
+      { redirect: 'manual', headers: { cookie: adminCookie } },
+    );
+    assert.equal(invalidAdminState.status, 302, 'Passport must reject invalid administrator OAuth state');
+    assert.equal(invalidAdminState.headers.get('location'), 'http://localhost:5180/admin/login?googleError=1');
     await expectStatus('/auth/google/exchange', 403, {
       base: server.base,
       method: 'POST',
@@ -823,8 +841,11 @@ async function run() {
   await testProtectedTokensRequireVersion();
   await testGooglePassportConfiguration();
   await testGoogleAccountRules();
+  await testGoogleAdminAccess();
   await testFirebasePhoneTokenVerification();
   await testFirebaseLoginIdentityBinding();
+  await testAdminInvitationLifecycle();
+  await testInventoryReliability();
   await testProductionAdminPasswordRotation();
   testProductionErrorPolicy();
   await testExpressEntryConnectsToDatabase();
@@ -923,11 +944,12 @@ async function run() {
     assert.equal(Object.hasOwn(privateReviewedAccount.data, 'adminAccess'), false, 'Reviewed users must not see the reviewer identity or notes');
     const accessActivity = await expectOk('/admin/access', { token: admin.token });
     assert.ok(accessActivity.data.activity.some((item) => item.action === 'Administrator access rejected'));
+    assert.ok(accessActivity.data.activity.every((item) => !/^(POST|PUT|PATCH|DELETE)\s/.test(item.action)), 'Administrator access history must not contain raw HTTP request logs');
 
     const applicantEmail = `approved-${suffix}@example.com`;
     const approvedApplicant = await expectOk('/auth/register', {
       method: 'POST',
-      body: { name: 'Approved Admin E2E', email: applicantEmail, password: customerPassword },
+      body: { name: 'Approved Admin E2E', email: applicantEmail, password: customerPassword, phone: '+977 9800000000' },
     });
     await expectOk('/account/admin-access-request', {
       token: approvedApplicant.token,

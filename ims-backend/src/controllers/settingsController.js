@@ -9,6 +9,7 @@ exports.updateSettings = asyncHandler(async (req, res) => {
   const fields = ['companyName', 'phone', 'address', 'currency', 'brands', 'businessHours', 'notifications', 'currencyRates', 'advertisedProducts', 'advertisedProduct', 'sponsoredAds'];
   const patch = Object.fromEntries(fields.filter((key) => key !== 'notifications' && req.body[key] !== undefined).map((key) => [key, req.body[key]]));
   for (const [key, value] of Object.entries(req.body.notifications || {})) patch[`notifications.${key}`] = value;
+  for (const [key, value] of Object.entries(req.body.legalDocuments || {})) patch[`legalDocuments.${key}`] = value;
   if (req.body.advertisedProducts !== undefined) {
     patch.advertisedProduct = null;
   } else if (req.body.advertisedProduct !== undefined) {

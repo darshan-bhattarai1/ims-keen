@@ -22,6 +22,7 @@ export default function PhoneVerificationPage() {
   const [resendCooldown, setResendCooldown] = useState(0);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const adminUser = user?.role === "admin";
   const verifierRef = useRef(null);
   const authRef = useRef(null);
   const recaptchaRef = useRef(null);
@@ -44,13 +45,14 @@ export default function PhoneVerificationPage() {
   useEffect(() => () => clearRecaptcha(), []);
 
   if (!ready) return <Spinner />;
-  if (!user || user.role !== "customer") return <Navigate to="/login" replace state={{ from: "/verify-phone" }} />;
-  if (!user.emailVerified) return <Navigate to="/verify-email" replace state={{ from: location.state?.from || "/shop" }} />;
-  if (user.phoneVerified && !location.state?.allowReverify) return <Navigate to={location.state?.from || "/shop"} replace />;
+  if (!user || !["customer", "admin"].includes(user.role)) return <Navigate to={adminUser ? "/admin/login" : "/login"} replace state={{ from: "/verify-phone" }} />;
+  const defaultDestination = adminUser ? "/admin/profile" : "/shop";
+  if (!user.emailVerified) return <Navigate to="/verify-email" replace state={{ from: location.state?.from || defaultDestination }} />;
+  if (user.phoneVerified && !location.state?.allowReverify) return <Navigate to={location.state?.from || defaultDestination} replace />;
 
   const destination = typeof location.state?.from === "string" && location.state.from.startsWith("/")
     ? location.state.from
-    : "/shop";
+    : defaultDestination;
 
   async function sendCode(event) {
     event.preventDefault();
@@ -117,9 +119,9 @@ export default function PhoneVerificationPage() {
     }
   }
 
-  function signOutCustomer() {
+  function signOutAccount() {
     logout();
-    navigate("/login", { replace: true });
+    navigate(adminUser ? "/admin/login" : "/login", { replace: true });
   }
 
   return <div className="auth-page">
@@ -172,7 +174,7 @@ export default function PhoneVerificationPage() {
           {!firebaseConfigured && <p className="auth-google-note phone-verification-config" role="status">Phone verification is currently unavailable. Please try again later or contact support.</p>}
           {!error && notice && !confirmation && <p className="auth-phone-notice" role="status">{notice}</p>}
           <div className="firebase-recaptcha-container" ref={recaptchaRef} />
-          <p className="auth-card-footer"><button type="button" className="auth-signout-link" onClick={signOutCustomer}>Sign out</button></p>
+          <p className="auth-card-footer"><button type="button" className="auth-signout-link" onClick={signOutAccount}>Sign out</button></p>
         </div>
       </section>
     </main>

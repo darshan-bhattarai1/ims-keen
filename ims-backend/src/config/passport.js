@@ -1,5 +1,5 @@
 const GoogleStrategy = require('passport-google-oauth20').Strategy;
-const { findOrCreateGoogleCustomer } = require('../services/googleAccountService');
+const { findGoogleAdmin, findOrCreateGoogleCustomer } = require('../services/googleAccountService');
 
 const PRODUCTION_GOOGLE_CALLBACK_URL = 'https://nk-gupta-stores.vercel.app/api/auth/google/callback';
 const LOCAL_CALLBACK_URL = /^https?:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?(?:\/|$)/i;
@@ -33,9 +33,19 @@ function configurePassport(passport) {
     scope: ['profile', 'email'],
     state: true,
     pkce: 'S256',
-  }, async (_accessToken, _refreshToken, profile, done) => {
+    passReqToCallback: true,
+  }, async (req, _accessToken, _refreshToken, profile, done) => {
     try {
-      done(null, await findOrCreateGoogleCustomer(profile));
+      const role = req.session?.googleRole;
+      if (role !== 'customer' && role !== 'admin') {
+        const error = new Error('Google sign-in role is invalid');
+        error.code = 'GOOGLE_ACCOUNT_NOT_ALLOWED';
+        return done(null, false, { code: error.code });
+      }
+      const user = role === 'admin'
+        ? await findGoogleAdmin(profile)
+        : await findOrCreateGoogleCustomer(profile);
+      return done(null, user);
     } catch (error) {
       if (['GOOGLE_ACCOUNT_NOT_ALLOWED', 'GOOGLE_ACCOUNT_LINK_CONFLICT', 'GOOGLE_IDENTITY_INVALID'].includes(error.code)) {
         return done(null, false, { code: error.code });

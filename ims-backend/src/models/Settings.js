@@ -14,6 +14,16 @@ const sponsoredAdSchema = new mongoose.Schema({
   linkUrl: { type: String, trim: true, maxlength: 1000, default: '' },
 });
 
+const legalSectionSchema = new mongoose.Schema({
+  heading: { type: String, required: true, trim: true, maxlength: 120 },
+  body: { type: String, required: true, trim: true, maxlength: 6000 },
+}, { _id: false });
+
+const legalDocumentSchema = new mongoose.Schema({
+  intro: { type: String, required: true, trim: true, maxlength: 1000 },
+  sections: { type: [legalSectionSchema], required: true, default: [] },
+}, { _id: false });
+
 const settingsSchema = new mongoose.Schema({
   key: { type: String, unique: true, default: 'store' },
   companyName: { type: String, default: 'NK Gupta Stores', trim: true, maxlength: 160 },
@@ -26,6 +36,10 @@ const settingsSchema = new mongoose.Schema({
   sponsoredAds: { type: [sponsoredAdSchema], default: [] },
   brands: { type: String, default: 'NK Gold, Action Flame', trim: true, maxlength: 200 },
   businessHours: { type: String, default: 'Sunday-Friday, 09:00-18:00', trim: true, maxlength: 200 },
+  legalDocuments: {
+    privacyPolicy: { type: legalDocumentSchema, default: undefined },
+    termsAndConditions: { type: legalDocumentSchema, default: undefined },
+  },
   notifications: {
     lowStock: { type: Boolean, default: true },
     newOrders: { type: Boolean, default: true },

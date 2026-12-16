@@ -25,6 +25,10 @@ router.get('/top-sales', validateQuery(publicController.publicProductQuery), pub
 router.get('/top-products', validateQuery(publicController.publicProductQuery), publicController.topProducts);
 router.get('/campaigns', publicController.campaigns);
 router.get('/currency', publicController.currency);
+router.get('/legal-documents', (_req, res, next) => {
+  res.set('Cache-Control', 'no-store');
+  next();
+}, publicController.legalDocuments);
 router.post('/track', rateLimit({ windowMs: 15 * 60 * 1000, limit: 5, standardHeaders: true, legacyHeaders: false }), validate(orderTracking), publicController.trackOrder);
 
 module.exports = router;

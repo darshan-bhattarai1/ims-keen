@@ -24,9 +24,10 @@ export default function EmailVerificationPage() {
   const [notice, setNotice] = useState("");
   const syncedRef = useRef(false);
 
+  const adminUser = user?.role === "admin";
   const destination = typeof location.state?.from === "string" && location.state.from.startsWith("/")
     ? location.state.from
-    : "/shop";
+    : adminUser ? "/admin/profile" : "/shop";
 
   async function completeVerification(account) {
     if (syncedRef.current || !account?.emailVerified || account.email.toLowerCase() !== user.email.toLowerCase()) return;
@@ -63,7 +64,7 @@ export default function EmailVerificationPage() {
   }, [ready, user?.email]);
 
   if (!ready) return <Spinner />;
-  if (!user || user.role !== "customer") return <Navigate to="/login" replace state={{ from: "/verify-email" }} />;
+  if (!user || !["customer", "admin"].includes(user.role)) return <Navigate to={adminUser ? "/admin/login" : "/login"} replace state={{ from: "/verify-email" }} />;
   if (user.emailVerified) return <Navigate to={destination} replace />;
 
   const hasMatchingFirebaseUser = firebaseUser?.email?.toLowerCase() === user.email.toLowerCase();
@@ -122,11 +123,11 @@ export default function EmailVerificationPage() {
     }
   }
 
-  async function signOutCustomer() {
+  async function signOutAccount() {
     try {
       await signOutFirebaseEmailUser();
       logout();
-      navigate("/login", { replace: true });
+      navigate(adminUser ? "/admin/login" : "/login", { replace: true });
     } catch (firebaseError) {
       setError(firebaseEmailErrorMessage(firebaseError));
     }
@@ -164,7 +165,7 @@ export default function EmailVerificationPage() {
             <Button type="submit" className="auth-submit" disabled={busy || (!hasMatchingFirebaseUser && !password)}>{busy ? "Please wait..." : "Send verification email"}</Button>
             {hasMatchingFirebaseUser && <Button type="button" variant="secondary" disabled={busy} onClick={checkVerification}>{busy ? "Checking..." : "I've verified my email"}</Button>}
           </form>
-          <p className="auth-card-footer"><button type="button" className="auth-signout-link" onClick={signOutCustomer}>Sign out</button></p>
+          <p className="auth-card-footer"><button type="button" className="auth-signout-link" onClick={signOutAccount}>Sign out</button></p>
         </div>
       </section>
     </main>

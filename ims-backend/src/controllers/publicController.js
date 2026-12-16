@@ -289,6 +289,11 @@ exports.currency = asyncHandler(async (_req, res) => {
   });
 });
 
+exports.legalDocuments = asyncHandler(async (_req, res) => {
+  const settings = await Settings.findOne({ key: 'store' }).select('legalDocuments').lean();
+  res.json({ data: settings?.legalDocuments || {} });
+});
+
 exports.trackOrder = asyncHandler(async (req, res) => {
   const { orderNumber, phoneOrEmail } = req.body;
   const order = await Order.findOne({ orderNumber: new RegExp(`^${escapeRegex(orderNumber)}$`, 'i') }).populate('customer', 'email phone');
